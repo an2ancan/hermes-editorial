@@ -1,0 +1,60 @@
+{
+  "jobs": [
+    {
+      "id": "e60e2e47aba4",
+      "name": "weekly-trends-digest",
+      "prompt": "Выполни в терминале команду:\n/opt/hermes/.venv-trends/bin/python /opt/hermes/scripts/trend_pipeline.py\nНе изменяй файлы, не пиши пост вручную и сразу заверши сессию после получения JSON-ответа со статусом PUBLISHED_OK.",
+      "skills": [],
+      "skill": null,
+      "model": null,
+      "provider": null,
+      "base_url": null,
+      "script": "run_trend_pipeline.sh",
+      "no_agent": true,
+      "monitor_script": null,
+      "monitor_url": null,
+      "monitor_state": null,
+      "context_from": null,
+      "schedule": {
+        "kind": "cron",
+        "expr": "0 12 * * 6",
+        "display": "0 12 * * 6"
+      },
+      "schedule_display": "0 12 * * 6",
+      "repeat": {
+        "times": null,
+        "completed": 3
+      },
+      "enabled": true,
+      "state": "scheduled",
+      "paused_at": null,
+      "paused_reason": null,
+      "created_at": "2026-11-18T19:15:16.095397+03:00",
+      "next_run_at": "2026-12-12T12:00:00+01:00",
+      "last_run_at": "2026-12-05T14:08:03.369683+03:00",
+      "last_status": "ok",
+      "last_error": null,
+      "last_delivery_error": null,
+      "last_delivery_unverified": null,
+      "last_failure": {
+        "at": "2026-11-21T14:11:25.049165+03:00",
+        "detail": "Script exited with code 1\nstdout:\n[2026-11-21 14:00:12] [trend_pipeline] Start pipeline\n[2026-11-21 14:00:12] [trend_pipeline] [1/5] Running trend_harvester.py...\n[2026-11-21 14:00:31] [trend_pipeline] [1/5] Harvest complete -> domain=robotics, papers=480\n[2026-11-21 14:00:31] [trend_pipeline] [2/5] Running trend-analyst agent (robotics)...\nОтчёт сохранён: /opt/hermes/tmp_trends/issue_03_robotics/report.json\n\nГлавный тренд — модели мира, которые помогают роботам предсказывать последствия своих действий. На последней неделе в этом кластере вышло 19 работ против 6 и 5 на двух предыдущих. Для разбора использованы три веб-запроса.\n\nВ тексте отчёта и подписи для Telegram номер не указан. Он сохранён только в обязательном поле JSON `issue_number`.\n\nsession_id: local-08cbfee06e85a15a3c946edf3d70e1603ae065b1eb862adaa0467f0b5af73c61\n[2026-11-21 14:01:50] [trend_pipeline] [2/5] Analyst complete -> saved /opt/hermes/tmp_trends/issue_03_robotics/report.json\n[2026-11-21 14:01:50] [trend_pipeline] [3/5] Validating & reviewing report (attempt 1)...\nВердикт сохранён в /opt/hermes/tmp_trends/issue_03_robotics/review.json.\n\nОценка: 6,9 из 10. Черновик не прошёл проверку. Статистика кластера, названия и ссылки подтверждены. Перед публикацией нужно уточнить происхождение данных AFFECT, исправить описание метрик Mind2Act World и O²LaF и сузить вывод о тематике кластера.\n\nsession_id: local-6658330521e9392ba095a06265afac9db8c766772fae927c785be67778efd2eb\n[2026-11-21 14:03:48] [trend_pipeline] [3/5] Review result: passed=False, score=6.9/10\n[2026-11-21 14:03:48] [trend_pipeline] [3/5] Sending report back to trend-analyst for revision...\n│ tmp_trends/issue_03_robotics/report.json\n│ @@ -5,7 +5,7 @@\n│    \"period_label\": \"31 октября — 21 ноября 2026\",\n│    \"main_vector\": {\n│      \"headline\": \"Модели мира для роботов учатся предсказывать последствия действий\",\n│ -    \"summary\": \"За три недели в кластере моделей мира и физического рассуждения вышло 30 работ: 6, 5 и 19 по неделям. На последней не"
+      },
+      "failure_streak": 0,
+      "deliver": "local",
+      "origin": null,
+      "enabled_toolsets": null,
+      "workdir": null,
+      "failure_deliver": "telegram:YOUR_TELEGRAM_CHAT_ID",
+      "timezone": "Europe/Berlin",
+      "fire_claim": null,
+      "last_dispatch": {
+        "scheduled_at": "2026-12-05T12:00:00+01:00",
+        "dispatched_at": "2026-12-05T14:00:18.650146+03:00",
+        "lateness_seconds": 18.7,
+        "kind": "on_time"
+      }
+    }
+  ],
+  "updated_at": "2026-12-05T14:08:03.392174+03:00"
+}

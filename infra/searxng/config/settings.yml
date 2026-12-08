@@ -1,0 +1,24 @@
+use_default_settings: true
+server:
+  secret_key: "hermes-local-searxng-secret-key"
+  limiter: false
+search:
+  formats:
+    - html
+    - json
+
+engines:
+  - name: duckduckgo
+    disabled: true
+  - name: qwant
+    disabled: true
+  - name: startpage
+    disabled: true
+  - name: brave
+    disabled: false
+  - name: arxiv
+    disabled: false
+  - name: github
+    disabled: false
+  - name: semantic scholar
+    disabled: false

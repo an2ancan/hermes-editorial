@@ -1,0 +1,59 @@
+{
+  "jobs": [
+    {
+      "id": "369042575556",
+      "name": "daily-news-digest",
+      "prompt": "Используй web_search и найди главные актуальные новости за последние 24 часа по трем блокам: \n1) Германия, \n2) Россия, \n3) Мир. \nСоставь структурированную выжимку: 3-4 ключевых события на каждый блок с кратким объяснением сути без лишней воды. Отправь результат в Telegram.",
+      "skills": [],
+      "skill": null,
+      "model": "google/gemini-3.8-flash",
+      "provider": "openrouter",
+      "base_url": null,
+      "script": null,
+      "no_agent": false,
+      "monitor_script": null,
+      "monitor_url": null,
+      "monitor_state": null,
+      "context_from": null,
+      "schedule": {
+        "kind": "cron",
+        "expr": "0 21 * * *",
+        "display": "0 21 * * *"
+      },
+      "schedule_display": "0 21 * * *",
+      "repeat": {
+        "times": null,
+        "completed": 21
+      },
+      "enabled": true,
+      "state": "scheduled",
+      "paused_at": null,
+      "paused_reason": null,
+      "created_at": "2026-11-08T12:46:40.611886+00:00",
+      "next_run_at": "2026-12-08T21:00:00+03:00",
+      "last_run_at": "2026-12-07T21:01:52.148326+03:00",
+      "last_status": "ok",
+      "last_error": null,
+      "last_delivery_error": null,
+      "last_delivery_unverified": null,
+      "last_failure": null,
+      "failure_streak": 0,
+      "deliver": "telegram:YOUR_TELEGRAM_CHAT_ID",
+      "origin": null,
+      "enabled_toolsets": null,
+      "workdir": null,
+      "fire_claim": null,
+      "canonical_completions": [
+        "bf0727e183af4c6e9540c27a7e6cf966"
+      ],
+      "last_delivery_queued": null,
+      "last_dispatch": {
+        "scheduled_at": "2026-12-07T21:00:00+03:00",
+        "dispatched_at": "2026-12-07T21:00:18.299763+03:00",
+        "lateness_seconds": 18.3,
+        "kind": "on_time"
+      }
+    }
+  ],
+  "updated_at": "2026-12-07T21:01:53.097013+03:00"
+}

@@ -1,0 +1,16 @@
+[Unit]
+Description=Hermes Agent Web Dashboard
+After=network.target docker.service
+Wants=docker.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root
+Environment="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/root/.local/bin"
+ExecStart=/root/.local/bin/hermes dashboard
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
