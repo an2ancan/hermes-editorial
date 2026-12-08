@@ -8,38 +8,33 @@
 
 It consists of two automated editorial pipelines backed by a shared SQLite FTS5 knowledge base (`editorial.db`), a Kanban state machine (`kanban.db`), a local SearXNG metasearch instance, and sandboxed Docker execution:
 
-```
-┌────────────────────────────────────────────────────────────────────────────────────────┐
-│                              1. BACKGROUND INGESTION (0 LLM)                           │
-│                                                                                        │
-│  RSS/Atom Feeds (40) ──(15m, ETag/304)──┐                                              │
-│                                         ├──▶ editorial_watcher.py ──▶ candidate_inbox  │
-│  Non-RSS / search: (62) ──(60m, 12/bat)─┘      (dedup + tiering)       (editorial.db)  │
-│        ▲                                              │                                │
-│        └──── Local SearXNG (127.0.0.1:8888)           │ debounce / batch / backpressure│
-└───────────────────────────────────────────────────────┼────────────────────────────────┘
-                                                        ▼
-┌────────────────────────────────────────────────────────────────────────────────────────┐
-│                           2. NEWS KANBAN PIPELINE (board: editorial)                   │
-│                                                                                        │
-│  [collector] ──▶ [info-summarizer] ──▶ [fact-checker] ──▶ [post-writer]                │
-│   Score>=6.5      EN digest + img       verify claims      <id>.html (RU)              │
-│   <=72h age       (fetch_source.py)     & dup check        <id>_en.html (EN)           │
-│                                                                  │                     │
-│                                                                  ▼                     │
-│  [Telegram RU/EN] ◀── [publisher] ◀── [queue] ◀── [final-redactor]                     │
-│  + Reddit draft       (cron 10-22h)   (ready)     (QA + lint_post.py)                  │
-└────────────────────────────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TD
+    subgraph INGEST["1. Background Ingestion (0 LLM Tokens)"]
+        RSS["RSS / Atom Feeds (40)"] -->|"15m, ETag / 304"| WATCHER["editorial_watcher.py (dedup + tiering)"]
+        SX["Local SearXNG (127.0.0.1:8888)"] -->|"60m, 12/batch (62 non-RSS)"| WATCHER
+        WATCHER --> INBOX[("candidate_inbox (editorial.db)")]
+    end
 
-┌────────────────────────────────────────────────────────────────────────────────────────┐
-│                        3. WEEKLY TREND WATCH PIPELINE (Sat 12:00)                      │
-│                                                                                        │
-│  trend_harvester.py ──▶ trend-analyst ◀──(retry<=2)──▶ trend-reviewer (score >= 7.5)   │
-│  (21d TF-IDF/cluster)   (report.json)                  + deterministic_validate()      │
-│                                                                  │                     │
-│                                                                  ▼                     │
-│                          trend_pdf.py ──▶ Telegram sendDocument (RU+EN) + reddit_draft │
-└────────────────────────────────────────────────────────────────────────────────────────┘
+    subgraph NEWS["2. News Kanban Pipeline (board: editorial)"]
+        COL["collector (Score >= 6.5, <= 72h)"] --> SUM["info-summarizer (EN digest + image)"]
+        SUM --> FC["fact-checker (verify claims + dup check)"]
+        FC --> PW["post-writer (RU + EN HTML)"]
+        PW --> FR["final-redactor (QA + lint_post.py)"]
+        FR --> Q["queue (ready)"]
+        Q -->|"cron 10:00-22:00"| PUB["publisher (publish_next_approved.py)"]
+        PUB --> TG["Telegram (@ai_and_robots + @sa2r_eng) + Reddit Draft"]
+    end
+
+    subgraph TRENDS["3. Weekly Trend Watch Pipeline (Sat 12:00)"]
+        TH["trend_harvester.py (21d TF-IDF clustering)"] --> TA["trend-analyst (report.json RU + EN)"]
+        TA -->|"validate + review"| TR["trend-reviewer (score >= 7.5)"]
+        TR -->|"retry <= 2"| TA
+        TR -->|"pass"| TPDF["trend_pdf.py (RU + EN PDFs)"]
+        TPDF --> TTG["Telegram sendDocument + Reddit Draft"]
+    end
+
+    INBOX -->|"debounce / batch / backpressure"| COL
 ```
 
 Auxiliary components:
@@ -121,6 +116,20 @@ Agents do **not** call `kanban_complete` during intermediate stages (and `post-w
   - Allowed `--to` targets: `info-summarizer`, `fact-checker`, `post-writer`, `final-redactor`, `queue`.
 - `scripts/kanban_reject.py --task-id <ID> --author <profile> --reason <reason>`
   - Marks the task `status='done'`, clears claim locks, records a rejection comment and `task_events` entry.
+
+```mermaid
+flowchart LR
+    C["collector (create_ticket.py)"] -->|"ready"| IS["info-summarizer"]
+    IS -->|"handoff"| FC["fact-checker"]
+    FC -->|"handoff"| PW["post-writer"]
+    PW -->|"return (missing facts/img)"| IS
+    PW -->|"handoff"| FR["final-redactor"]
+    FR -->|"return (edits needed)"| PW
+    FR -->|"handoff"| Q["queue (ready)"]
+    Q -->|"publish_next_approved.py"| DONE["done (published)"]
+    IS -->|"kanban_reject.py"| REJ["done (rejected / stale / dup)"]
+    FC -->|"kanban_reject.py"| REJ
+```
 
 ### Stage-by-Stage Flow
 
