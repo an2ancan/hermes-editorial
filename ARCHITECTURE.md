@@ -1,52 +1,305 @@
 # Architecture — Hermes Editorial
 
-## Overview
+## 1. System Overview & High-Level Topology
 
-Hermes Editorial is a multi-agent publishing system built on **Hermes Agent** (`v0.23.4`, `NousResearch/hermes-agent`), combining:
-1. A **Kanban-driven News Pipeline** (6 sequential agent stages) that turns raw RSS/arXiv/web releases into fact-checked, bilingual (RU + EN) Telegram posts.
-2. A **Weekly Trend Watch Pipeline** that clusters 21 days of domain items (`ai`, `space`, `robotics`), drafts a bilingual deep-dive report, reviews it for factual accuracy, renders RU/EN PDFs, publishes to Telegram, and generates a Reddit draft.
-3. A **Local Infrastructure Layer** consisting of SQLite FTS5 (`editorial.db`), SearXNG (`127.0.0.1:8888`), Docker sandboxed execution (`nousresearch/hermes-sandbox:desktop`), and `hermes-dashboard.service`.
+**Hermes Editorial** is a multi-agent publishing system built on **Hermes Agent** (`v0.23.4`, `NousResearch/hermes-agent`, commit `8fc0374447`), automating technical news discovery, fact-checking, bilingual copywriting, illustration verification, and scheduled publishing for two Telegram channels:
+- **Russian channel**: `@ai_and_robots` (*«Спейс, ЭйАй, два Робота»*)
+- **English channel**: `@sa2r_eng` (*«Space, AI, Two Robots»*)
 
-## 1. News Pipeline (Kanban Board: `editorial`)
+It consists of two automated editorial pipelines backed by a shared SQLite FTS5 knowledge base (`editorial.db`), a Kanban state machine (`kanban.db`), a local SearXNG metasearch instance, and sandboxed Docker execution:
 
 ```
-[editorial-watcher] ──(event)──▶ [collector] ──▶ [info-summarizer] ──▶ [fact-checker] ──▶ [post-writer] ──▶ [final-redactor] ──▶ [publisher]
- (15m RSS / 60m SearXNG)          (inbox)            (ready)            (dossier)          (RU+EN HTML)         (QA/lint)        (cron 10-22h)
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                              1. BACKGROUND INGESTION (0 LLM)                           │
+│                                                                                        │
+│  RSS/Atom Feeds (40) ──(15m, ETag/304)──┐                                              │
+│                                         ├──▶ editorial_watcher.py ──▶ candidate_inbox  │
+│  Non-RSS / search: (62) ──(60m, 12/bat)─┘      (dedup + tiering)       (editorial.db)  │
+│        ▲                                              │                                │
+│        └──── Local SearXNG (127.0.0.1:8888)           │ debounce / batch / backpressure│
+└───────────────────────────────────────────────────────┼────────────────────────────────┘
+                                                        ▼
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                           2. NEWS KANBAN PIPELINE (board: editorial)                   │
+│                                                                                        │
+│  [collector] ──▶ [info-summarizer] ──▶ [fact-checker] ──▶ [post-writer]                │
+│   Score>=6.5      EN digest + img       verify claims      <id>.html (RU)              │
+│   <=72h age       (fetch_source.py)     & dup check        <id>_en.html (EN)           │
+│                                                                  │                     │
+│                                                                  ▼                     │
+│  [Telegram RU/EN] ◀── [publisher] ◀── [queue] ◀── [final-redactor]                     │
+│  + Reddit draft       (cron 10-22h)   (ready)     (QA + lint_post.py)                  │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                        3. WEEKLY TREND WATCH PIPELINE (Sat 12:00)                      │
+│                                                                                        │
+│  trend_harvester.py ──▶ trend-analyst ◀──(retry<=2)──▶ trend-reviewer (score >= 7.5)   │
+│  (21d TF-IDF/cluster)   (report.json)                  + deterministic_validate()      │
+│                                                                  │                     │
+│                                                                  ▼                     │
+│                          trend_pdf.py ──▶ Telegram sendDocument (RU+EN) + reddit_draft │
+└────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Background Watcher (`editorial-watcher.service`)**: Runs `scripts/editorial_watcher.py` continuously (0 LLM tokens), polling RSS/Atom (`ETag`/`If-Modified-Since` + error backoff) and non-RSS/search sources via local SearXNG (`127.0.0.1:8888`). Deduplicated items land in `candidate_inbox` (`tier`: `breaking` vs `normal`), and `collector` is triggered via `hermes -p collector chat --oneshot` with a 10-minute debounce for breaking items, batching/max-wait for normal items, and Kanban `queue` backpressure (`>= 6` ready items).
-- **Kanban state**: Managed in `/root/.hermes/kanban/boards/editorial/kanban.db` with `board.json` (`default_workdir: /opt/hermes`).
-- **Handoff mechanism**: Agents do **not** call `kanban_complete` prematurely; transitions between stages use `/opt/hermes/scripts/kanban_handoff.py` (which updates assignee/status and records structured handoff comments) or `/opt/hermes/scripts/kanban_reject.py` for rejections.
-- **Profiles & Roles**:
-  - `collector`: Runs `prepare_candidates.py --from-inbox` (or full poll in fallback/manual runs), deduplicating against `editorial.db` and `kanban.db` with a 72-hour freshness window, and creates tickets via `create_ticket.py`.
-  - `info-summarizer`: Fetches full source text/images (`fetch_source.py`) and summarizes technical essence.
-  - `fact-checker`: Verifies claims against primary sources, checks bilingual duplicates (`editorial.db` `telegram_published` & `telegram_published_en`), and preserves exact English model/benchmark names.
-  - `post-writer`: Produces `<TASK_ID>.html` (RU for `@ai_and_robots`) and `<TASK_ID>_en.html` (EN for `@sa2r_eng`), validated by `lint_post.py`.
-  - `final-redactor`: Performs final editorial review and approves for publishing.
-  - `publisher`: Triggered hourly (`10:00–22:00`) via `publish_next_approved.py` → `publish_telegram.py`, updating `editorial.db` and generating optional Reddit drafts (`reddit_draft.py`).
-  - `scout` & `verifier`: Auxiliary source discovery and verification profiles.
+Auxiliary components:
+- **`scout`** and **`verifier`**: standalone discovery and verification profiles.
+- **`daily-news-digest`**: root-level scheduled digest (`0 21 * * *`) delivering Germany/Russia/World summaries to admin Telegram.
+- **`hermes-dashboard.service`**: Hermes Web Dashboard (`hermes dashboard`) managed by `systemd`.
 
-## 2. Weekly Trend Watch Pipeline
+---
 
-Orchestrated by `/opt/hermes/scripts/run_trend_pipeline.sh` → `trend_pipeline.py` (using `/opt/hermes/.venv-trends/bin/python`):
-1. **Cycle State**: `trend_cycle_state` in `editorial.db` rotates `["ai", "space", "robotics"]` with a 21-day window (`W1`, `W2`, `W3`).
-2. **Harvest & Cluster**: `trend_harvester.py` pulls and clusters domain items using `numpy` + `scikit-learn` into `clusters.json`.
-3. **Analyze & Review**: `trend-analyst` selects the single strongest trend and produces bilingual `report.json`; `trend-reviewer` scores it against `clusters.json` (threshold `>= 7.5`).
-4. **Render & Publish**: `trend_pdf.py` renders RU/EN PDF reports with `matplotlib` charts and `fpdf2` (using `/usr/share/fonts/truetype/dejavu/DejaVuSans*.ttf`), then publishes to Telegram and creates a Reddit draft.
+## 2. Background Ingestion & Event-Driven Triggering (`editorial-watcher.service`)
 
-## 3. Database Schema (`/opt/hermes/data/editorial.db`)
+Instead of running an LLM collector on a blind 8-hour schedule, ingestion is split into a zero-token Python daemon (`scripts/editorial_watcher.py`) and an event-driven `collector` agent invocation.
 
-- `editorial_items`: Published/processed items with scores (`score_total`, `score_tech`, `score_res`, `score_source`), RU & EN Telegram metadata (`telegram_published`, `telegram_published_en`, message IDs, URLs, HTML text).
-- `editorial_fts`: SQLite `FTS5` (`unicode61`) virtual table synced via triggers for fast duplicate & topic search (`memory_tool.py`).
-- `item_sources`: Canonical URLs/IDs (`UNIQUE`) for strict deduplication.
-- `editorial_sources`: Curated source registry (80+ sources across `ai_us`, `ai_cn`, `ai_eu`, `ai_ru`, `robotics_us`, `robotics_eu`, `robotics_cn`, `space`, `benchmarks`, `digests`, `aggregator`, etc.).
-- `trend_cycle_state` & `trend_issues`: Weekly Trend Watch rotation state and issue archive.
-- `collector_rr_state`: Round-robin cursor offsets for source harvesting.
-- `candidate_inbox`, `source_poll_state`, `watcher_state`: Event-driven background watcher inbox, HTTP `ETag`/`Last-Modified` + error backoff state, and trigger timestamps.
+### Polling & HTTP Efficiency
+- **RSS / Atom / XML / arXiv feeds** (`WATCHER_RSS_INTERVAL_SEC=900`, i.e. 15 min, 10 worker threads):
+  - Tracks `etag` and `last_modified` per `source_id` in `source_poll_state` and sends `If-None-Match` / `If-Modified-Since` headers.
+  - Handles HTTP `304 Not Modified` without parsing XML.
+  - Applies per-source exponential backoff on errors: `min(21600, 300 * 2**(consecutive_errors - 1))` seconds (5 min up to 6 hours) stored in `backoff_until`.
+- **Non-RSS & `search:` sources** (`WATCHER_SEARXNG_INTERVAL_SEC=3600`, i.e. 60 min):
+  - Rotates through non-RSS sources in batches of `WATCHER_SEARXNG_BATCH_SIZE=12` using `collector_rr_state` (`cursor_key = 'watcher_searxng_sources'`).
+  - Converts `search:<query>` directly or `https://host/path` into `site:<host><path>` and queries local SearXNG (`GET ${SEARXNG_URL}/search?q=...&format=json&time_range=week`) with a 1-second delay between sources.
+- **URL & Content Filtering**:
+  - `is_valid_http_url()` enforces `http`/`https` scheme and a valid domain (`"." in netloc`), rejecting malformed search redirect links (e.g. `http:///go/...`).
+  - `STOP_PATTERNS` discards webinars, hiring/careers, podcasts, newsletters, weekly digests, sponsored content, and press releases.
+  - Items older than `WATCHER_MAX_AGE_HOURS=72` are skipped on ingestion, and stale `pending` rows in `candidate_inbox` are expired automatically.
 
-## 4. Runtime & Sandbox Topology
+### Deduplication & Tiering
+- **URL canonicalization (`norm_url`)**: Strips `www.` and trailing `/`; normalizes arXiv URLs (`/abs/`, `/pdf/`, `/html/`) to `arxiv:<id>`.
+- **Title similarity (`is_similar_title`)**: Compares normalized titles with `SequenceMatcher >= 0.85`, skipping comparisons when `FOLLOWUP_RE` detects follow-up milestones (open-weights/code releases, launches, v2/part 2, benchmarks).
+- **Cross-store dedup (`load_known_state`)**: Checks `item_sources`, `editorial_items` (last 30 days), `candidate_inbox` (last 14 days), and `kanban.db` (`tasks.title` + URLs extracted from `tasks.body`).
+- **Tier classification**:
+  - `BREAKING_CATEGORIES = {"ai_us", "ai_cn", "ai_eu", "robotics_us", "robotics_eu", "robotics_cn", "space"}`.
+  - Candidates in `BREAKING_CATEGORIES` with age `<= 18` hours (or missing timestamp) are tagged `tier='breaking'`; all others are `tier='normal'`.
+  - Primary categories are sorted ahead of aggregators/digests before in-batch deduplication so primary sources win over reposts.
 
-- **Terminal Backend**: `docker` (`nousresearch/hermes-sandbox:desktop`), mounting `/opt/hermes`, `/root/.hermes`, `/root/.local/bin/hermes`, and `/root/.local/share/uv`.
-- **Web Search**: Local SearXNG container (`infra/searxng/`) bound to `127.0.0.1:8888` with `json` format enabled (`brave`, `arxiv`, `github`, `semantic scholar`).
-- **Models**: Configured per profile in `profiles/<name>/config.yaml` (primarily OpenRouter `nvidia/nemotron-3-ultra-550b-a55b:free` with `openai-codex` fallbacks, plus `qwen/qwen-image-3-pro` / `gpt-image-2` for image generation).
-- **Systemd**: `hermes-dashboard.service` runs `/root/.local/bin/hermes dashboard` and `editorial-watcher.service` runs `/usr/bin/python3 /opt/hermes/scripts/editorial_watcher.py` on boot.
+### Trigger State Machine & Backpressure
+Before triggering `hermes -p collector chat --oneshot`, `editorial_watcher.py` acquires a non-blocking exclusive `fcntl.flock` on `/opt/hermes/data/.collector.lock`:
+
+1. **Breaking trigger**: Fires when `breaking_count > 0`, the oldest `pending` breaking item is at least `WATCHER_BREAKING_DEBOUNCE_SEC=600` (10 min) old (allowing primary sources to arrive before aggregators), and at least `WATCHER_COLLECTOR_COOLDOWN_SEC=1800` (30 min) has elapsed since `last_collector_run_at`.
+2. **Normal trigger**:
+   - Checks Kanban `queue` depth in `kanban.db`: `SELECT count(*) FROM tasks WHERE status = 'ready' AND assignee = 'queue'`.
+   - If `queue_depth >= WATCHER_QUEUE_BACKPRESSURE` (default `6`), normal triggers are held (backpressure).
+   - Otherwise fires if `since_last >= 1800s` AND (`pending_total >= WATCHER_NORMAL_BATCH_MIN` (`6`) OR `since_last >= WATCHER_NORMAL_MAX_WAIT_SEC` (`10800s`, 3h)).
+3. **Dispatch lifecycle**:
+   - Selects up to `WATCHER_DISPATCH_LIMIT=40` rows (`breaking` first, primary categories first, newest first) and marks them `status='dispatched'`.
+   - Invokes `collector` with `COLLECTOR_TIMEOUT_SEC=900`.
+   - On exit code `0`, marks dispatched rows `status='consumed'` and updates `last_collector_run_at` in `watcher_state`. On failure or timeout, reverts them to `status='pending'`.
+
+### Watcher Environment Variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `EDITORIAL_DB_PATH` | `/opt/hermes/data/editorial.db` | SQLite editorial database path |
+| `KANBAN_DB_PATH` | `/root/.hermes/kanban/boards/editorial/kanban.db` | SQLite Kanban database path |
+| `SEARXNG_URL` | `http://127.0.0.1:8888` | Local SearXNG base URL |
+| `HERMES_BIN` | `/root/.local/bin/hermes` | Hermes CLI binary path |
+| `WATCHER_RSS_INTERVAL_SEC` | `900` | RSS/Atom poll interval (seconds) |
+| `WATCHER_SEARXNG_INTERVAL_SEC` | `3600` | SearXNG non-RSS poll interval (seconds) |
+| `WATCHER_SEARXNG_BATCH_SIZE` | `12` | Non-RSS sources queried per SearXNG cycle |
+| `WATCHER_TICK_SEC` | `60` | Main loop sleep granularity |
+| `WATCHER_BREAKING_DEBOUNCE_SEC` | `600` | Debounce window for `breaking` items |
+| `WATCHER_NORMAL_BATCH_MIN` | `6` | Minimum pending count to trigger normal batch |
+| `WATCHER_NORMAL_MAX_WAIT_SEC` | `10800` | Max wait before flushing smaller normal batch |
+| `WATCHER_QUEUE_BACKPRESSURE` | `6` | Pause normal triggers when `queue` has `>= N` posts |
+| `WATCHER_COLLECTOR_COOLDOWN_SEC` | `1800` | Minimum gap between `collector` runs |
+| `WATCHER_COLLECTOR_TIMEOUT_SEC` | `900` | Subprocess timeout for `collector` run |
+| `WATCHER_MAX_AGE_HOURS` | `72` | Freshness cutoff & pending expiry window |
+| `WATCHER_DISPATCH_LIMIT` | `40` | Max candidates dispatched per `collector` run |
+
+---
+
+## 3. News Pipeline & Kanban State Machine (Board: `editorial`)
+
+Kanban state lives in `/root/.hermes/kanban/boards/editorial/kanban.db`, configured by `kanban/board.json` (`slug: "editorial"`, `default_workdir: "/opt/hermes"`).
+
+### Handoff Discipline
+Agents do **not** call `kanban_complete` during intermediate stages (and `post-writer` / `final-redactor` explicitly forbid `kanban_request_review` and `kanban_block`). All stage transitions are performed via:
+- `scripts/kanban_handoff.py --task-id <ID> --to <assignee> --author <profile> [--metadata-file ...] [--comment ...]`
+  - Allowed `--to` targets: `info-summarizer`, `fact-checker`, `post-writer`, `final-redactor`, `queue`.
+- `scripts/kanban_reject.py --task-id <ID> --author <profile> --reason <reason>`
+  - Marks the task `status='done'`, clears claim locks, records a rejection comment and `task_events` entry.
+
+### Stage-by-Stage Flow
+
+1. **`collector`** (event-driven via `editorial-watcher` or fallback cron `every 480m`):
+   - **Inbox mode**: runs `prepare_candidates.py --from-inbox --hours 72`, reads `INBOX_CANDIDATES`, fetches/extracts top 6–10 candidates via `web_extract`.
+   - **Full mode**: runs `prepare_candidates.py --hours 72 --rss-limit 90 --non-rss-sample 8 --queries 4` + up to 12 `web_search` calls.
+   - **Scoring rubric**: evaluates 4 criteria (0–10 each): primary source/artifacts, engineering/scientific novelty, impact ("So What?"), and technical density. Passing requires arithmetic mean `Score >= 6.5` and no criterion `< 6.0` (veto).
+   - Verifies duplicates via `check_ticket.py --url <URL> --keywords <...>`.
+   - Creates tickets in `status='ready'`, `assignee='info-summarizer'` via `create_ticket.py` (which enforces `Дата публикации: YYYY-MM-DD` within `--max-age-hours 72` and returns `SKIPPED_STALE` or `SKIPPED_DUPLICATE` if violated).
+2. **`info-summarizer`**:
+   - Selects the next ticket via `memory_tool.py next-ticket --ignore-busy` (prioritizes returns, then highest `[Score: X.XX]`).
+   - Downloads primary text and candidate images via `fetch_source.py` into `/opt/hermes/data/raw/<TASK_ID>.txt` and `/opt/hermes/data/images/<TASK_ID>.png`.
+   - Produces structured English digests (`article_digest`, `facts_digest`, `fact_check_notes`, `source`, `extra_sources`, `image_path`, `image_status`) saved to `/opt/hermes/data/raw/<TASK_ID>_handoff.json`.
+   - Hands off via `kanban_handoff.py --to fact-checker --metadata-file ...`.
+3. **`fact-checker`**:
+   - Verifies numerical claims, baselines, dates, and URLs against primary sources and checks bilingual duplicate status in `editorial.db` (`telegram_published`, `telegram_published_en`).
+   - Preserves exact English model, benchmark, and metric names for direct EN authoring.
+   - Hands off via `kanban_handoff.py --to post-writer`.
+4. **`post-writer`**:
+   - Authors both `/opt/hermes/data/posts/<TASK_ID>.html` (RU for `@ai_and_robots`) and `/opt/hermes/data/posts/<TASK_ID>_en.html` (EN for `@sa2r_eng`), 850–960 visible characters, valid Telegram HTML (`<b>`, `<i>`, `<code>`, `<a href="...">`).
+   - Validates both files with `lint_post.py` (`LINT_OK`).
+   - Hands off via `kanban_handoff.py --to final-redactor`.
+5. **`final-redactor`**:
+   - Checks both HTML files exist, reviews RU/EN style, verifies channel-internal links (`t.me/ai_and_robots/...` only in RU, `t.me/sa2r_eng/...` only in EN), inspects `<TASK_ID>.png` (and `<TASK_ID>_en.png` if RU labels exist) via `vision`, and runs `lint_post.py` on both files.
+   - Either returns to `post-writer` via `kanban_handoff.py --to post-writer` or approves into `queue` via `kanban_handoff.py --to queue`.
+6. **`publisher`** (cron `0 10-22 * * *`):
+   - Checks `status='ready' AND assignee='queue'`, selects highest `[Score: X.XX]`.
+   - Re-checks duplicates in `editorial.db` and strips unverified or cross-language `t.me/` links.
+   - Executes `publish_next_approved.py <TASK_ID>`:
+     - Publishes RU (`publish_telegram.py --lang ru`) and EN (`publish_telegram.py --lang en`) posts + images to Telegram, updating `editorial_items` and `item_sources` in `editorial.db`.
+     - Generates an English Reddit draft via `reddit_draft.py` (sent to `TELEGRAM_ADMIN_CHAT_ID`) for EN posts meeting `REDDIT_MIN_SCORE` (currently `0.0`, i.e. all EN posts).
+     - Marks the Kanban task `status='done'`.
+
+---
+
+## 4. Agent Profiles, Models & Skills Matrix
+
+All 10 profiles reside under `profiles/<name>/` (deployed to `/root/.hermes/profiles/<name>/`).
+
+| Profile | Primary Provider / Model | Fallback | Image Gen | Container Mem | Role |
+|---|---|---|---|---|---|
+| `collector` | `openrouter`: `nvidia/nemotron-3-ultra-550b-a55b:free` | `openai-codex:gpt-6-luna` | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Harvests sources, scores (`>=6.5`), creates Kanban tickets |
+| `info-summarizer` | `openrouter`: `openrouter/free` | `openai-codex:gpt-6-luna` | `openai-codex:qwen/qwen-image-3-pro` | `5120` MB | Fetches full text & images, writes EN `article_digest` & `facts_digest` |
+| `fact-checker` | `openrouter`: `openrouter/free` | `openai-codex:gpt-6-luna` | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Fact-checks claims, verifies primary links & RU/EN duplicates |
+| `post-writer` | `openai-codex`: `gpt-6.2-sol` | — | `openai-codex:gpt-image-2` | `5120` MB | Writes RU & EN HTML posts (`lint_post.py`) |
+| `final-redactor` | `openai-codex`: `gpt-6.1-terra` | — | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Final RU/EN QA, visual check, approves into `queue` |
+| `publisher` | `openrouter`: `openrouter/free` | `openai-codex:gpt-6-luna` | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Publishes highest-score `queue` ticket to RU/EN Telegram |
+| `scout` | `openrouter`: `nvidia/nemotron-3-ultra-550b-a55b:free` | — | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Auxiliary source discovery |
+| `trend-analyst` | `openai-codex`: `gpt-6.2-sol` | — | `openrouter:qwen/qwen-image-3-pro` | `1024` MB | Analyzes 21-day `clusters.json` and writes bilingual `report.json` |
+| `trend-reviewer` | `openai-codex`: `gpt-6.2-sol` | — | `openrouter:qwen/qwen-image-3-pro` | `1024` MB | Evaluates `report.json` against `clusters.json` (`>= 7.5`) |
+| `verifier` | inherits root (`openrouter`: `nvidia/nemotron-3-ultra-550b-a55b:free`) | — | inherits root | inherits root | Minimal config (`session` limits only) |
+
+### Skills Layout
+- **Shared editorial skills** (`skills/editorial/` → `/root/.hermes/skills/editorial/`):
+  - `editorial-handoff`, `editorial-memory`, `editorial-scorer`, `editorial-source-freshness`, `editorial-sources`, `editorial-ticket-review`, `telegram-publisher`, `text-linter`, plus `skills/telegram-news-author.md`.
+- **Profile-specific skills**:
+  - `info-summarizer`: `editorial-plain-post`, `editorial-queue`
+  - `post-writer`: `editorial-plain-post`
+  - `publisher`: `publish-image-resolution`, `publishing/telegram-publisher` (+ `references/image-resolution.md`)
+- **Profile symlinks** (created by `setup.sh` and `deploy.sh` for `collector`, `fact-checker`, `final-redactor`, `info-summarizer`, `post-writer`):
+  - `editorial_data -> /opt/hermes/data`
+  - `scripts -> /opt/hermes/scripts`
+  - `skills/editorial -> /root/.hermes/skills/editorial`
+
+---
+
+## 5. Weekly Trend Watch Pipeline
+
+Orchestrated every Saturday at 12:00 (`0 12 * * 6`) by `profiles/trend-analyst/scripts/run_trend_pipeline.sh` → `scripts/trend_pipeline.py` (running in `/opt/hermes/.venv-trends/bin/python`):
+
+1. **Cycle Rotation & Harvest (`trend_harvester.py`)**:
+   - Reads `trend_cycle_state` in `editorial.db` (`cycle_order: ["ai", "space", "robotics"]`, `window_days: 21`).
+   - Collects arXiv papers (and Hugging Face daily papers when `use_hf: true` for `ai`) over the 21-day window (`W1`, `W2`, `W3`).
+   - Computes TF-IDF vectors and `AgglomerativeClustering` (`scikit-learn` + `numpy`) to group papers, tracks foundation stack regex matches (`stack_entities`), and writes `/opt/hermes/tmp_trends/issue_<NN>_<domain>/clusters.json`.
+2. **Bilingual Analysis (`trend-analyst`)**:
+   - Executes `hermes -p trend-analyst chat --oneshot` following a two-phase protocol: Phase 1 selects **one** dominant trend vector excluding `past_issues_same_domain` (no web search); Phase 2 runs 2–3 targeted searches for concrete explanations.
+   - Outputs `report.json` with `main_vector` (RU), `main_vector_en` (EN), `article` / `article_en`, `telegram_caption`, and `telegram_caption_en` (strictly omitting issue numbers).
+3. **Deterministic Validation + LLM Review Loop (`MAX_REVIEW_RETRIES=2`)**:
+   - `deterministic_validate()` checks JSON structure, RU+EN headlines/sections, caption lengths (`>= 120` chars), absence of issue numbers, and runs live HTTP `HEAD` checks on any external URLs not found in `clusters.json`.
+   - `run_llm_reviewer()` invokes `hermes -p trend-reviewer chat --oneshot` to score factual accuracy (40%), engineering depth (30%), language quality (20%), and format hygiene (10%) into `review.json`.
+   - Passing requires `passed: true` and `score >= 7.5` (`MIN_PASS_SCORE`). On failure, feedback is sent back to `trend-analyst` for revision up to 2 retries.
+4. **Bilingual PDF Rendering (`trend_pdf.py`)**:
+   - Renders `SPAi2R_Trends_<domain>_<date>.pdf` (RU) and `SA2R_Trends_<domain>_<date>_en.pdf` (EN) using `matplotlib` charts and `fpdf2` with `/usr/share/fonts/truetype/dejavu/DejaVuSans*.ttf`.
+5. **Publication & Archive**:
+   - Formats Telegram captions (`format_telegram_caption`, max 1024 chars with domain hashtags `#что_по_трендам` / `#trends`).
+   - Sends both PDFs via Telegram `sendDocument` to `TELEGRAM_CHAT_ID` and `TELEGRAM_CHAT_ID_EN`.
+   - Generates a Reddit draft via `reddit_draft.py` from `caption_en`.
+   - Persists the issue to `trend_issues`, advances `current_index` and `issue_number` in `trend_cycle_state`, and removes the temporary working directory.
+
+---
+
+## 6. Database Schemas & Storage Layout
+
+### `/opt/hermes/data/editorial.db` (Schema: `data/schema.sql`)
+
+| Table / Virtual Table | Purpose |
+|---|---|
+| `editorial_items` | Published/processed items (`id`, `title`, `category`, `authors`, `source_date`, `score_*`, `reasoning`, `summary`, `tags`, RU & EN `telegram_published*`, `telegram_message_id*`, `telegram_post_url*`, `telegram_text*`) |
+| `item_sources` | Canonical source URLs/IDs (`source_value UNIQUE`, FK to `editorial_items.id` with `ON DELETE CASCADE`) |
+| `editorial_fts` | `FTS5` virtual table (`tokenize = 'unicode61'`) over `title`, `authors`, `summary`, `reasoning`, synced via `AFTER INSERT`/`DELETE`/`UPDATE` triggers |
+| `editorial_sources` | Curated source registry (103 seeded sources across 20 categories: `ai_us`, `ai_cn`, `ai_eu`, `ai_ru`, `robotics_us`, `robotics_eu`, `robotics_cn`, `space`, `benchmarks`, `digests`, `aggregator`, `community`, `eu_science`, `science_eu`, `media_ru`, `media_triggers`, `markets`, `social_x`, `tech_hardware`, `general`) |
+| `trend_cycle_state` | Singleton (`id=1`) tracking `cycle_order`, `current_index`, `issue_number`, `window_days` |
+| `trend_issues` | Archive of weekly Trend Watch editions (`issue_number`, `domain`, `window_from`/`to`, `main_trend_title`, `foundation_stack`, `telegram_text`, `article_json`, `status`, `published_at`) |
+| `collector_rr_state` | Persistent round-robin cursor offsets (`non_rss_sources`, `discovery_queries`, `watcher_searxng_sources`) |
+| `candidate_inbox` | Background watcher candidate buffer (`norm_url UNIQUE`, `tier`, `status`, `discovered_at`, `dispatched_at`, indexed on `(status, tier, discovered_at)`) |
+| `source_poll_state` | Per-source HTTP `etag`, `last_modified`, `last_polled_at`, `consecutive_errors`, `backoff_until` |
+| `watcher_state` | Key-value state for watcher timestamps (e.g. `last_collector_run_at`) |
+
+### `/root/.hermes/kanban/boards/editorial/kanban.db`
+Managed by Hermes Agent's built-in Kanban subsystem and helper scripts:
+- `tasks` (task status, assignee, priority, claim locks, run pointer, goal loop fields, consecutive failure circuit breaker)
+- `task_links`, `task_comments`, `task_events`, `task_runs`, `task_attachments`, `kanban_notify_subs`
+
+### Host Filesystem Layout
+- `/opt/hermes/scripts/` — deployed automation scripts (`scripts/*`)
+- `/opt/hermes/config/telegram.env` — Telegram bot token, RU/EN channel IDs, admin chat ID, `POST_MAX_CHARS`, `MAX_TOKENS_PER_ARTICLE`
+- `/opt/hermes/data/` — `editorial.db`, `sources.md`, `check_*.py`, and runtime directories (`raw/`, `images/`, `posts/`, `articles/`)
+- `/opt/hermes/.venv-trends/` — Python virtual environment (`infra/requirements-trends.txt`: `fpdf2`, `matplotlib`, `numpy`, `pillow`, `scikit-learn`, `scipy`, `requests`, etc.)
+- `/opt/searxng/` — `docker-compose.yml` + `config/settings.yml`
+- `/root/.hermes/` — Hermes home (`config.yaml`, `.env`, `auth.json`, `skills/`, `profiles/`, `cron/jobs.json`, `kanban/`, `memories/`)
+
+---
+
+## 7. Automation Scripts Reference
+
+| Script | Purpose | Primary Caller |
+|---|---|---|
+| `scripts/editorial_watcher.py` | Background RSS + SearXNG poller, inbox writer, event-driven `collector` trigger | `editorial-watcher.service` |
+| `scripts/prepare_candidates.py` | Candidate collector & deduplicator (`--from-inbox` or direct RSS/RR scan) | `collector` |
+| `scripts/check_ticket.py` | Pre-ticket URL & FTS5 keyword duplicate check (`editorial.db` + `kanban.db`) | `collector` |
+| `scripts/create_ticket.py` | Creates `ready` ticket for `info-summarizer` with 72h freshness & duplicate guards | `collector` |
+| `scripts/fetch_source.py` | Downloads & parses HTML/arXiv article text and extracts candidate images | `info-summarizer` |
+| `scripts/memory_tool.py` | CLI for `editorial.db` source management, FTS5 search, and `next-ticket` selection | `info-summarizer`, `fact-checker`, `collector` |
+| `scripts/kanban_handoff.py` | Moves Kanban ticket across stages and attaches structured JSON metadata | `info-summarizer`, `fact-checker`, `post-writer`, `final-redactor` |
+| `scripts/kanban_reject.py` | Closes rejected tickets (`status='done'`) with audit comment and event | Pipeline agents |
+| `scripts/lint_post.py` | Validates Telegram HTML tags, nesting, unescaped `<`/`>`, and visible char limit | `post-writer`, `final-redactor` |
+| `scripts/publish_next_approved.py` | Publishes RU + EN posts for a `queue` ticket, invokes `reddit_draft.py`, marks `done` | `publisher` |
+| `scripts/publish_telegram.py` | Sends text/photo to Telegram Bot API and records publication in `editorial.db` | `publish_next_approved.py` |
+| `scripts/reddit_draft.py` | Converts EN Telegram HTML to Reddit Markdown and sends draft to admin Telegram | `publish_next_approved.py`, `trend_pipeline.py` |
+| `scripts/trend_harvester.py` | Harvests 21d arXiv + HF papers and clusters into `clusters.json` | `trend_pipeline.py` |
+| `scripts/trend_pdf.py` | Renders RU/EN Trend Watch PDFs with `matplotlib` + `fpdf2` (`DejaVuSans`) | `trend_pipeline.py` |
+| `scripts/trend_pipeline.py` | End-to-end Trend Watch orchestrator (harvest → analyze → review → PDF → publish) | `run_trend_pipeline.sh` |
+| `scripts/run_trend_pipeline.sh` | Shell wrapper executing `trend_pipeline.py` inside `.venv-trends` | `trend-analyst` cron |
+| `scripts/cleanup_editorial.py` | Prunes stale Kanban attachments/posts/images/raw artifacts | Maintenance |
+| `scripts/show_digest.py` | Quick inspector for Kanban DB digests | Operator / debugging |
+| `data/tools/check_*.py` | Standalone DB/post diagnostics (`check_dup.py`, `check_links.py`, `check_post.py`, `check_topic.py`) | Operator / debugging |
+
+---
+
+## 8. Runtime, Sandbox & Infrastructure Topology
+
+- **Docker Sandbox (`config/hermes-config.yaml`)**:
+  - `terminal.backend: docker` using `nousresearch/hermes-sandbox:desktop` (`1` CPU, `5120` MB RAM for news profiles / `1024` MB for trend profiles, `51200` MB disk, `timeout: 180s`, `lifetime_seconds: 300s`).
+  - Volume mounts: `/opt/hermes:/opt/hermes`, `/root/.local/bin/hermes:/usr/local/bin/hermes:ro`, `/root/.local/share/uv:/root/.local/share/uv:ro`, `/root/.hermes:/root/.hermes`.
+  - Forwarded env vars: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `MAX_TOKENS_PER_ARTICLE`, `POST_MAX_CHARS`.
+- **Local SearXNG (`infra/searxng/`)**:
+  - Container `searxng/searxng:latest` bound to `127.0.0.1:8888->8080`.
+  - Configured with `formats: [html, json]`, `limiter: false`; enables `brave`, `arxiv`, `github`, `semantic scholar`; disables `duckduckgo`, `qwant`, `startpage`.
+- **`systemd` Services (`infra/systemd/`)**:
+  - `hermes-dashboard.service`: runs `/root/.local/bin/hermes dashboard` (`After=network.target docker.service`).
+  - `editorial-watcher.service`: runs `/usr/bin/python3 /opt/hermes/scripts/editorial_watcher.py` (`MemoryMax=256M`, `Restart=always`, `RestartSec=15`).
+- **Hermes Cron Schedules**:
+  - `default`: `daily-news-digest` (`0 21 * * *`) → admin Telegram digest.
+  - `collector`: `editorial-collector` (`every 480m`, fallback when `editorial-watcher.service` is active).
+  - `publisher`: `editorial-trigger` (`0 10-22 * * *`) → hourly RU+EN publish from `queue`.
+  - `trend-analyst`: `weekly-trends-digest` (`0 12 * * 6`) → weekly Trend Watch pipeline.
+
+---
+
+## 9. CI/CD & Deployment Safety Architecture
+
+- **SHA-256 Git Compatibility**: The repository uses `extensions.objectformat=sha256` (64-character commit hashes). Both `.github/workflows/ci.yml` and `.github/workflows/deploy.yml` use native `git init --object-format=sha256` + `fetch --depth=1` instead of `actions/checkout@v4`.
+- **CI Gate (`.github/workflows/ci.yml`)**:
+  - Runs on PRs to `main`, pushes to non-`main` branches, and via `workflow_call` before every deploy.
+  - Enforces: no tracked symlinks (`120000`), `bash -n` on all shell scripts, `python3 -m py_compile` on all Python scripts, full JSON & YAML parsing, SQLite `:memory:` dry-run of `data/schema.sql` + `data/seed_sources.sql`, and secret/hygiene scanning (blocking `.env`, `auth.json`, `*.db`, API keys, tokens, and personal chat IDs).
+- **CD Deployment (`.github/workflows/deploy.yml` + `deploy.sh`)**:
+  - Triggered on pushes to `main` (after `ci` passes) and manual `workflow_dispatch` (`dry_run`, `restart_dashboard` inputs).
+  - Syncs repository to `/opt/hermes/.deploy-staging/` over SSH (with `StrictHostKeyChecking=yes`) and runs `deploy.sh`:
+    - Updates scripts, skills, profiles, root config, `board.json`, and symlinks.
+    - Performs change-aware updates for `.venv-trends` (SHA-256 stamp), SearXNG (`docker compose up -d`), and `systemd` units (`hermes-dashboard`, `editorial-watcher`).
+    - **Preserves live runtime state**: never overwrites or deletes `.env`, `telegram.env`, `auth.json`, `*.db`, `memories/`, `sessions/`, bundled skills, or live `cron/jobs.json`.
+    - Runs post-deploy smoke checks (`py_compile`, read-only `editorial.db` query, `systemctl is-active`, and SearXNG HTTP health check).
