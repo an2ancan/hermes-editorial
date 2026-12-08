@@ -26,7 +26,7 @@
           "showLineNumbers": false,
           "showMiniMap": false
         },
-        "content": "### Hermes Editorial — Quick Guide\n- **Pipeline:** `editorial-watcher` (15m RSS / 60m SearXNG) -> `collector` (`Score >= 6.5`) -> `info-summarizer` -> `fact-checker` (`gpt-6-luna`) -> `post-writer` -> `final-redactor` (`QA >= 7.5`) -> `queue` -> `publisher` (`10:00-22:00`)\n- **Backpressure & Thresholds:** `queue >= 6` holds normal watcher batches (breaking news still triggers after 10m debounce) | RAM & SSD: yellow `>= 75%`, red `>= 90%` | Quality Score: red `< 6.5`, green `>= 7.5`\n- **How to use:** Hover the `(i)` icon on any panel for formula & threshold details, or use the **Profile** and **Model** dropdowns above to filter token and DB panels.",
+        "content": "### Hermes Editorial — Quick Guide\n- **Pipeline:** `editorial-watcher` (15m RSS / 60m SearXNG) -> `collector` (`Score >= 6.5`) -> `info-summarizer` -> `fact-checker` (`gpt-6-luna`) -> `post-writer` -> `final-redactor` (`QA >= 7.5`) -> `queue` -> `publisher` (`10:00-22:00`, `no_agent: true`)\n- **Time Range Behavior:** Token, cost, published post, and QA return panels measure deltas over the **selected time range** (`$__range`); RAM, SSD, active tickets, and DB size gauges show the state at the end of the selected range.\n- **Backpressure & Thresholds:** `queue >= 6` holds normal watcher batches (breaking news still triggers after 10m debounce) | RAM & SSD: yellow `>= 75%`, red `>= 90%` | Quality Score: red `< 6.5`, green `>= 7.5`",
         "mode": "markdown"
       },
       "title": "Dashboard Guide & Thresholds",
@@ -243,14 +243,15 @@
       },
       "targets": [
         {
-          "expr": "sum(hermes_tokens_total{token_type=~\"input|output|reasoning\"})",
+          "expr": "sum(increase(hermes_tokens_total{token_type=~\"input|output|reasoning\"}[$__range]))",
           "legendFormat": "Tokens",
-          "refId": "A"
+          "refId": "A",
+          "instant": true
         }
       ],
-      "title": "Total Tokens (Input + Output + Reasoning)",
+      "title": "Total Tokens (Selected Range)",
       "type": "stat",
-      "description": "Cumulative LLM tokens across all profiles and models excluding `cache_read` (`input + output + reasoning`)."
+      "description": "LLM tokens consumed during the selected time range (`$__range`) across all profiles and models (`input + output + reasoning`)."
     },
     {
       "datasource": {
@@ -565,14 +566,15 @@
       },
       "targets": [
         {
-          "expr": "hermes_editorial_published_total",
+          "expr": "sum by (lang) (increase(hermes_editorial_published_total[$__range]))",
           "legendFormat": "{{lang}}",
-          "refId": "A"
+          "refId": "A",
+          "instant": true
         }
       ],
-      "title": "Published Telegram Posts (RU / EN)",
+      "title": "Published Telegram Posts (Selected Range)",
       "type": "stat",
-      "description": "Total Telegram posts published per language (`ru` = `@ai_and_robots`, `en` = `@sa2r_eng`) recorded in `editorial.db`."
+      "description": "Telegram posts published per language (`ru` = `@ai_and_robots`, `en` = `@sa2r_eng`) during the selected time range (`$__range`)."
     },
     {
       "collapsed": false,
@@ -615,14 +617,15 @@
       },
       "targets": [
         {
-          "expr": "sum by (model) (hermes_tokens_total{token_type!=\"cache_read\",model=~\"$model\"})",
+          "expr": "sum by (model) (increase(hermes_tokens_total{token_type!=\"cache_read\",model=~\"$model\"}[$__range]))",
           "legendFormat": "{{model}}",
-          "refId": "A"
+          "refId": "A",
+          "instant": true
         }
       ],
-      "title": "Tokens by Model (excl. cache_read)",
+      "title": "Tokens by Model (Selected Range)",
       "type": "bargauge",
-      "description": "Cumulative tokens by LLM `model` excluding `cache_read`. Filtered by the Model selector."
+      "description": "Tokens consumed by LLM `model` (excluding `cache_read`) during the selected time range (`$__range`). Filtered by Model."
     },
     {
       "datasource": {
@@ -653,14 +656,15 @@
       },
       "targets": [
         {
-          "expr": "sum by (profile) (hermes_tokens_total{token_type!=\"cache_read\",profile=~\"$profile\"})",
+          "expr": "sum by (profile) (increase(hermes_tokens_total{token_type!=\"cache_read\",profile=~\"$profile\"}[$__range]))",
           "legendFormat": "{{profile}}",
-          "refId": "A"
+          "refId": "A",
+          "instant": true
         }
       ],
-      "title": "Tokens by Profile (excl. cache_read)",
+      "title": "Tokens by Profile (Selected Range)",
       "type": "bargauge",
-      "description": "Cumulative tokens by agent `profile` excluding `cache_read`. Filtered by the Profile selector."
+      "description": "Tokens consumed by agent `profile` (excluding `cache_read`) during the selected time range (`$__range`). Filtered by Profile."
     },
     {
       "datasource": {
@@ -691,14 +695,15 @@
       },
       "targets": [
         {
-          "expr": "sum by (model) (hermes_estimated_cost_usd_total{model=~\"$model\"})",
+          "expr": "sum by (model) (increase(hermes_estimated_cost_usd_total{model=~\"$model\"}[$__range]))",
           "legendFormat": "{{model}}",
-          "refId": "A"
+          "refId": "A",
+          "instant": true
         }
       ],
-      "title": "Estimated Cost USD by Model",
+      "title": "Estimated Cost USD (Selected Range)",
       "type": "bargauge",
-      "description": "Cumulative estimated API spend (USD) by LLM `model` from `session_model_usage`. Filtered by the Model selector."
+      "description": "Estimated API spend (USD) by LLM `model` during the selected time range (`$__range`). Filtered by Model."
     },
     {
       "datasource": {
@@ -726,14 +731,14 @@
       },
       "targets": [
         {
-          "expr": "sum by (model) (increase(hermes_tokens_total{token_type!=\"cache_read\",model=~\"$model\"}[1h]))",
+          "expr": "sum by (model) (increase(hermes_tokens_total{token_type!=\"cache_read\",model=~\"$model\"}[$__rate_interval]))",
           "legendFormat": "{{model}}",
           "refId": "A"
         }
       ],
-      "title": "Token Burn Rate (1h Increase by Model)",
+      "title": "Token Burn Rate by Model",
       "type": "timeseries",
-      "description": "Hourly token burn rate (`increase(...[1h])`) per `model` excluding `cache_read`. Shows active LLM load spikes."
+      "description": "Token burn rate per `model` over each step interval (`$__rate_interval`) within the selected time range, excluding `cache_read`."
     },
     {
       "datasource": {
@@ -764,13 +769,13 @@
       },
       "targets": [
         {
-          "expr": "sum by (model, token_type) (hermes_tokens_total{model=~\"$model\"})",
+          "expr": "sum by (model, token_type) (increase(hermes_tokens_total{model=~\"$model\"}[$__range]))",
           "format": "table",
           "instant": true,
           "refId": "A"
         }
       ],
-      "title": "Tokens by Model & Type (All Types)",
+      "title": "Tokens by Model & Type (Selected Range)",
       "transformations": [
         {
           "id": "organize",
@@ -782,7 +787,7 @@
         }
       ],
       "type": "table",
-      "description": "Instant breakdown of cumulative tokens by `model` and `token_type` (`input`, `output`, `cache_read`, `cache_write`, `reasoning`). Filtered by Model."
+      "description": "Breakdown of tokens by `model` and `token_type` (`input`, `output`, `cache_read`, `cache_write`, `reasoning`) over the selected time range (`$__range`)."
     },
     {
       "collapsed": false,
@@ -883,14 +888,15 @@
       },
       "targets": [
         {
-          "expr": "hermes_kanban_returns_total",
+          "expr": "sum by (author) (increase(hermes_kanban_returns_total[$__range]))",
           "legendFormat": "{{author}}",
-          "refId": "A"
+          "refId": "A",
+          "instant": true
         }
       ],
-      "title": "QA Returns & Rejections by Profile",
+      "title": "QA Returns & Rejections (Selected Range)",
       "type": "bargauge",
-      "description": "Cumulative return/rejection comments per profile (`Возврат`, `Требуются правки`, `REJECT`, `DUPLICATE`) in `kanban.db`."
+      "description": "Return/rejection comments per profile (`Возврат`, `Требуются правки`, `REJECT`, `DUPLICATE`) added during the selected time range (`$__range`)."
     }
   ],
   "refresh": "30s",
@@ -977,5 +983,5 @@
   "timezone": "browser",
   "title": "Hermes Editorial — Operations & Tokens",
   "uid": "hermes-editorial-overview",
-  "version": 2
+  "version": 3
 }
