@@ -17,7 +17,7 @@ flowchart TD
     end
 
     subgraph NEWS["2. News Kanban Pipeline (board: editorial)"]
-        COL["collector (Score >= 6.5, <= 72h)"] --> SUM["info-summarizer (EN digest + image)"]
+        COL["collector (Score >= 7.5, <= 72h)"] --> SUM["info-summarizer (EN digest + image)"]
         SUM --> FC["fact-checker (verify claims + dup check)"]
         FC --> PW["post-writer (RU + EN HTML)"]
         PW --> FR["final-redactor (QA + lint_post.py)"]
@@ -136,9 +136,9 @@ flowchart LR
 1. **`collector`** (event-driven via `editorial-watcher` or fallback cron `every 480m`):
    - **Inbox mode**: runs `prepare_candidates.py --from-inbox --hours 72`, reads `INBOX_CANDIDATES`, fetches/extracts top 6–10 candidates via `web_extract`.
    - **Full mode**: runs `prepare_candidates.py --hours 72 --rss-limit 90 --non-rss-sample 8 --queries 4` + up to 12 `web_search` calls.
-   - **Scoring rubric**: evaluates 4 criteria (0–10 each): primary source/artifacts, engineering/scientific novelty, impact ("So What?"), and technical density. Passing requires arithmetic mean `Score >= 6.5` and no criterion `< 6.0` (veto).
+   - **Scoring rubric**: evaluates 4 criteria (0–10 each): primary source/artifacts, engineering/scientific novelty, impact ("So What?"), and technical density. Passing requires arithmetic mean `Score >= 7.5` and no criterion `< 6.5` (veto).
    - Verifies duplicates via `check_ticket.py --url <URL> --keywords <...>`.
-   - Creates tickets in `status='ready'`, `assignee='info-summarizer'` via `create_ticket.py` (which enforces `Дата публикации: YYYY-MM-DD` within `--max-age-hours 72` and returns `SKIPPED_STALE` or `SKIPPED_DUPLICATE` if violated).
+   - Creates tickets in `status='ready'`, `assignee='info-summarizer'` via `create_ticket.py` (which enforces `Дата публикации: YYYY-MM-DD` within `--max-age-hours 72` and `--min-score 7.5`, returning `SKIPPED_STALE`, `SKIPPED_LOW_SCORE`, or `SKIPPED_DUPLICATE` if violated).
 2. **`info-summarizer`**:
    - Selects the next ticket via `memory_tool.py next-ticket --ignore-busy` (prioritizes returns, then highest `[Score: X.XX]`).
    - Downloads primary text and candidate images via `fetch_source.py` into `/opt/hermes/data/raw/<TASK_ID>.txt` and `/opt/hermes/data/images/<TASK_ID>.png`.
@@ -167,7 +167,7 @@ All 10 profiles reside under `profiles/<name>/` (deployed to `/root/.hermes/prof
 
 | Profile | Primary Provider / Model | Fallback | Image Gen | Container Mem | Role |
 |---|---|---|---|---|---|
-| `collector` | `openrouter`: `nvidia/nemotron-3-ultra-550b-a55b:free` | `openai-codex:gpt-6-luna` | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Harvests sources, scores (`>=6.5`), creates Kanban tickets |
+| `collector` | `openrouter`: `nvidia/nemotron-3-ultra-550b-a55b:free` | `openai-codex:gpt-6-luna` | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Harvests sources, scores (`>=7.5`), creates Kanban tickets |
 | `info-summarizer` | `openrouter`: `openrouter/free` | `openai-codex:gpt-6-luna` | `openai-codex:qwen/qwen-image-3-pro` | `5120` MB | Fetches full text & images, writes EN `article_digest` & `facts_digest` |
 | `fact-checker` | `openai-codex`: `gpt-6-luna` | — | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Fact-checks claims, verifies primary links & RU/EN duplicates |
 | `post-writer` | `openai-codex`: `gpt-6.2-sol` | — | `openai-codex:gpt-image-2` | `5120` MB | Writes RU & EN HTML posts (`lint_post.py`) |

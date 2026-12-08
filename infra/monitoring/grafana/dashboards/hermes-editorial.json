@@ -26,7 +26,7 @@
           "showLineNumbers": false,
           "showMiniMap": false
         },
-        "content": "### Hermes Editorial — Quick Guide\n- **Pipeline:** `editorial-watcher` (15m RSS / 60m SearXNG) -> `collector` (`Score >= 6.5`) -> `info-summarizer` -> `fact-checker` (`gpt-6-luna`) -> `post-writer` -> `final-redactor` (`QA >= 7.5`) -> `queue` -> `publisher` (`10:00-22:00`, `no_agent: true`)\n- **Time Range Behavior:** Token, cost, published post, and QA return panels measure deltas over the **selected time range** (`$__range`); RAM, SSD, active tickets, and DB size gauges show the state at the end of the selected range.\n- **Backpressure & Thresholds:** `queue >= 6` holds normal watcher batches (breaking news still triggers after 10m debounce) | RAM & SSD: yellow `>= 75%`, red `>= 90%` | Quality Score: red `< 6.5`, green `>= 7.5`",
+        "content": "### Hermes Editorial — Quick Guide\n- **Pipeline:** `editorial-watcher` (15m RSS / 60m SearXNG) -> `collector` (`Score >= 7.5`) -> `info-summarizer` -> `fact-checker` (`gpt-6-luna`) -> `post-writer` -> `final-redactor` (`QA >= 7.5`) -> `queue` -> `publisher` (`10:00-22:00`, `no_agent: true`)\n- **Time Range Behavior:** Token, cost, published post, and QA return panels measure deltas over the **selected time range** (`$__range`); RAM, SSD, active tickets, and DB size gauges show the state at the end of the selected range.\n- **Backpressure & Thresholds:** `queue >= 6` holds normal watcher batches (breaking news still triggers after 10m debounce) | RAM & SSD: yellow `>= 75%`, red `>= 90%` | Quality Score: red `< 7.5`, green `>= 8.0`",
         "mode": "markdown"
       },
       "title": "Dashboard Guide & Thresholds",
@@ -820,11 +820,11 @@
               },
               {
                 "color": "yellow",
-                "value": 6.5
+                "value": 7.5
               },
               {
                 "color": "green",
-                "value": 7.5
+                "value": 8.0
               }
             ]
           },
@@ -857,7 +857,7 @@
       ],
       "title": "Average Published Score (Last 50)",
       "type": "stat",
-      "description": "Rolling average `score_total` across the last 50 scored items in `editorial_items`. Red < 6.5, Yellow 6.5–7.49, Green >= 7.5."
+      "description": "Rolling average `score_total` across the last 50 scored items in `editorial_items`. Red < 7.5, Yellow 7.5–7.99, Green >= 8.0."
     },
     {
       "datasource": {
@@ -1193,5 +1193,5 @@
   "timezone": "browser",
   "title": "Hermes Editorial — Operations & Tokens",
   "uid": "hermes-editorial-overview",
-  "version": 4
+  "version": 5
 }

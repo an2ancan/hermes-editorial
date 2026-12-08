@@ -789,7 +789,7 @@ def evaluate_and_trigger(conn: sqlite3.Connection, now: datetime, no_trigger: bo
             "Выполни протокол из SOUL.md в inbox-режиме: "
             "1) Запусти `python3 /opt/hermes/scripts/prepare_candidates.py --from-inbox --hours 72`; "
             "2) Выбери 6-10 лучших кандидатов из INBOX_CANDIDATES, дочитай через web_extract (без лишнего web_search); "
-            "3) Проверь дубли через check_ticket.py и создай карточки (Score >= 6.5) через create_ticket.py; "
+            "3) Проверь дубли через check_ticket.py и создай карточки (Score >= 7.5) через create_ticket.py; "
             "4) Верни краткую сводку без [Run]-тикетов."
         )
         proc = subprocess.run(

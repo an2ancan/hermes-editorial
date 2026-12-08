@@ -40,6 +40,7 @@ def main():
     parser.add_argument("--status", default="ready", help="Начальный статус (по умолчанию ready)")
     parser.add_argument("--priority", type=int, default=0)
     parser.add_argument("--max-age-hours", type=int, default=72, help="Макс. возраст публикации в часах (0 = отключить)")
+    parser.add_argument("--min-score", type=float, default=7.5, help="Минимальный Score для создания тикета (0 = отключить)")
     args = parser.parse_args()
 
     title = args.title.strip()
@@ -55,6 +56,19 @@ def main():
             "title": title,
         }, ensure_ascii=False))
         return
+
+    if args.min_score > 0:
+        sm = re.search(r"\[Score:\s*([0-9]+(?:\.[0-9]+)?)\]", title, re.IGNORECASE)
+        if not sm:
+            sm = re.search(r"Score\s*:\s*([0-9]+(?:\.[0-9]+)?)", body, re.IGNORECASE)
+        if sm and float(sm.group(1)) < args.min_score:
+            print(json.dumps({
+                "status": "SKIPPED_LOW_SCORE",
+                "score": float(sm.group(1)),
+                "min_score": args.min_score,
+                "title": title,
+            }, ensure_ascii=False))
+            return
 
     urls = URL_RE.findall(body)
     primary_url = urls[0] if urls else ""
