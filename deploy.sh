@@ -303,32 +303,59 @@ if command -v systemctl >/dev/null 2>&1; then
   fi
 fi
 
+wait_http_ok() {
+  local url="$1"
+  local max_attempts="$2"
+  local delay_sec="$3"
+  local attempt=1
+  while [ "$attempt" -le "$max_attempts" ]; do
+    if curl -fs -o /dev/null "$url"; then
+      return 0
+    fi
+    sleep "$delay_sec"
+    attempt=$((attempt + 1))
+  done
+  return 1
+}
+
 if command -v curl >/dev/null 2>&1; then
   curl -fsS -o /dev/null http://127.0.0.1:8888/
   echo "  -> SearXNG HTTP health OK (127.0.0.1:8888)"
-  if curl -fs -o /dev/null http://127.0.0.1:9108/healthz; then
-    echo "  -> Metrics exporter HTTP health OK (127.0.0.1:9108)"
-  elif $DRY_RUN; then
-    echo "  -> [dry-run] Metrics exporter not yet listening on 127.0.0.1:9108"
+  if $DRY_RUN; then
+    if curl -fs -o /dev/null http://127.0.0.1:9108/healthz; then
+      echo "  -> Metrics exporter HTTP health OK (127.0.0.1:9108)"
+    else
+      echo "  -> [dry-run] Metrics exporter not yet listening on 127.0.0.1:9108"
+    fi
+    if curl -fs -o /dev/null http://127.0.0.1:9090/-/healthy; then
+      echo "  -> Prometheus HTTP health OK (127.0.0.1:9090)"
+    else
+      echo "  -> [dry-run] Prometheus not yet listening on 127.0.0.1:9090"
+    fi
+    if curl -fs -o /dev/null http://127.0.0.1:3000/api/health; then
+      echo "  -> Grafana HTTP health OK (127.0.0.1:3000)"
+    else
+      echo "  -> [dry-run] Grafana not yet listening on 127.0.0.1:3000"
+    fi
   else
-    echo "ERROR: Metrics exporter health check failed (127.0.0.1:9108)" >&2
-    exit 1
-  fi
-  if curl -fs -o /dev/null http://127.0.0.1:9090/-/healthy; then
-    echo "  -> Prometheus HTTP health OK (127.0.0.1:9090)"
-  elif $DRY_RUN; then
-    echo "  -> [dry-run] Prometheus not yet listening on 127.0.0.1:9090"
-  else
-    echo "ERROR: Prometheus health check failed (127.0.0.1:9090)" >&2
-    exit 1
-  fi
-  if curl -fs -o /dev/null http://127.0.0.1:3000/api/health; then
-    echo "  -> Grafana HTTP health OK (127.0.0.1:3000)"
-  elif $DRY_RUN; then
-    echo "  -> [dry-run] Grafana not yet listening on 127.0.0.1:3000"
-  else
-    echo "ERROR: Grafana health check failed (127.0.0.1:3000)" >&2
-    exit 1
+    if wait_http_ok "http://127.0.0.1:9108/healthz" 10 1; then
+      echo "  -> Metrics exporter HTTP health OK (127.0.0.1:9108)"
+    else
+      echo "ERROR: Metrics exporter health check failed (127.0.0.1:9108)" >&2
+      exit 1
+    fi
+    if wait_http_ok "http://127.0.0.1:9090/-/healthy" 15 2; then
+      echo "  -> Prometheus HTTP health OK (127.0.0.1:9090)"
+    else
+      echo "ERROR: Prometheus health check failed (127.0.0.1:9090)" >&2
+      exit 1
+    fi
+    if wait_http_ok "http://127.0.0.1:3000/api/health" 20 2; then
+      echo "  -> Grafana HTTP health OK (127.0.0.1:3000)"
+    else
+      echo "ERROR: Grafana health check failed (127.0.0.1:3000)" >&2
+      exit 1
+    fi
   fi
 fi
 

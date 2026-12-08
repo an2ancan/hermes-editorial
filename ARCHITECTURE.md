@@ -150,16 +150,16 @@ flowchart LR
    - Hands off via `kanban_handoff.py --to post-writer`.
 4. **`post-writer`**:
    - Authors both `/opt/hermes/data/posts/<TASK_ID>.html` (RU for `@ai_and_robots`) and `/opt/hermes/data/posts/<TASK_ID>_en.html` (EN for `@sa2r_eng`), 850–960 visible characters, valid Telegram HTML (`<b>`, `<i>`, `<code>`, `<a href="...">`).
-   - Validates both files with `lint_post.py` (`LINT_OK`).
+   - Validates both files with `lint_post.py <TASK_ID>.html --pair <TASK_ID>_en.html` (`LINT_OK`, including unexpected script hygiene and RU↔EN metric cross-check).
    - Hands off via `kanban_handoff.py --to final-redactor`.
 5. **`final-redactor`**:
-   - Checks both HTML files exist, reviews RU/EN style, verifies channel-internal links (`t.me/ai_and_robots/...` only in RU, `t.me/sa2r_eng/...` only in EN), inspects `<TASK_ID>.png` (and `<TASK_ID>_en.png` if RU labels exist) via `vision`, and runs `lint_post.py` on both files.
-   - Either returns to `post-writer` via `kanban_handoff.py --to post-writer` or approves into `queue` via `kanban_handoff.py --to queue`.
+   - Checks both HTML files exist, reviews RU/EN style, verifies channel-internal links (`t.me/ai_and_robots/...` only in RU, `t.me/sa2r_eng/...` only in EN), inspects `<TASK_ID>.png` (and `<TASK_ID>_en.png` if RU labels exist) via `vision`, and runs `lint_post.py --pair`.
+   - Applies a 4-criteria QA score (`0–10`, pass threshold `>= 7.5`) recorded as `[QA: X.XX]`; returns to `post-writer` if `< 7.5` or approves into `queue` via `kanban_handoff.py --to queue`.
 6. **`publisher`** (cron `0 10-22 * * *`):
    - Checks `status='ready' AND assignee='queue'`, selects highest `[Score: X.XX]`.
    - Re-checks duplicates in `editorial.db` and strips unverified or cross-language `t.me/` links.
    - Executes `publish_next_approved.py <TASK_ID>`:
-     - Publishes RU (`publish_telegram.py --lang ru`) and EN (`publish_telegram.py --lang en`) posts + images to Telegram, updating `editorial_items` and `item_sources` in `editorial.db`.
+     - Publishes RU (`publish_telegram.py --lang ru`) and EN (`publish_telegram.py --lang en`) posts + images to Telegram, persisting `score_total`, `editorial_items`, and `item_sources` in `editorial.db`.
      - Generates an English Reddit draft via `reddit_draft.py` (sent to `TELEGRAM_ADMIN_CHAT_ID`) for EN posts meeting `REDDIT_MIN_SCORE` (currently `0.0`, i.e. all EN posts).
      - Marks the Kanban task `status='done'`.
 
@@ -173,7 +173,7 @@ All 10 profiles reside under `profiles/<name>/` (deployed to `/root/.hermes/prof
 |---|---|---|---|---|---|
 | `collector` | `openrouter`: `nvidia/nemotron-3-ultra-550b-a55b:free` | `openai-codex:gpt-6-luna` | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Harvests sources, scores (`>=6.5`), creates Kanban tickets |
 | `info-summarizer` | `openrouter`: `openrouter/free` | `openai-codex:gpt-6-luna` | `openai-codex:qwen/qwen-image-3-pro` | `5120` MB | Fetches full text & images, writes EN `article_digest` & `facts_digest` |
-| `fact-checker` | `openrouter`: `openrouter/free` | `openai-codex:gpt-6-luna` | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Fact-checks claims, verifies primary links & RU/EN duplicates |
+| `fact-checker` | `openai-codex`: `gpt-6-luna` | — | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Fact-checks claims, verifies primary links & RU/EN duplicates |
 | `post-writer` | `openai-codex`: `gpt-6.2-sol` | — | `openai-codex:gpt-image-2` | `5120` MB | Writes RU & EN HTML posts (`lint_post.py`) |
 | `final-redactor` | `openai-codex`: `gpt-6.1-terra` | — | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Final RU/EN QA, visual check, approves into `queue` |
 | `publisher` | `openrouter`: `openrouter/free` | `openai-codex:gpt-6-luna` | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Publishes highest-score `queue` ticket to RU/EN Telegram |
@@ -266,7 +266,7 @@ Managed by Hermes Agent's built-in Kanban subsystem and helper scripts:
 | `scripts/memory_tool.py` | CLI for `editorial.db` source management, FTS5 search, and `next-ticket` selection | `info-summarizer`, `fact-checker`, `collector` |
 | `scripts/kanban_handoff.py` | Moves Kanban ticket across stages and attaches structured JSON metadata | `info-summarizer`, `fact-checker`, `post-writer`, `final-redactor` |
 | `scripts/kanban_reject.py` | Closes rejected tickets (`status='done'`) with audit comment and event | Pipeline agents |
-| `scripts/lint_post.py` | Validates Telegram HTML tags, nesting, unescaped `<`/`>`, and visible char limit | `post-writer`, `final-redactor` |
+| `scripts/lint_post.py` | Validates Telegram HTML tags, nesting, unexpected scripts, visible char limit, and `--pair` RU↔EN metrics | `post-writer`, `final-redactor` |
 | `scripts/publish_next_approved.py` | Publishes RU + EN posts for a `queue` ticket, invokes `reddit_draft.py`, marks `done` | `publisher` |
 | `scripts/publish_telegram.py` | Sends text/photo to Telegram Bot API and records publication in `editorial.db` | `publish_next_approved.py` |
 | `scripts/reddit_draft.py` | Converts EN Telegram HTML to Reddit Markdown and sends draft to admin Telegram | `publish_next_approved.py`, `trend_pipeline.py` |

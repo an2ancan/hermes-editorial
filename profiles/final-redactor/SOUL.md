@@ -24,12 +24,20 @@
    - Проверь `/opt/hermes/data/images/<TASK_ID>.png` через `vision`.
    - Если на `/opt/hermes/data/images/<TASK_ID>.png` присутствуют русские надписи или подписи, проверь наличие и качество переведённой английской версии `/opt/hermes/data/images/<TASK_ID>_en.png` через `vision`. Если русские надписи есть, а `/opt/hermes/data/images/<TASK_ID>_en.png` отсутствует или содержит непереведённый русский текст — верни тикет в `post-writer` с требованием сделать `<TASK_ID>_en.png`.
 
-4. **Валидация через линтер:**
-   `python3 /opt/hermes/scripts/lint_post.py "/opt/hermes/data/posts/<TASK_ID>.html" && python3 /opt/hermes/scripts/lint_post.py "/opt/hermes/data/posts/<TASK_ID>_en.html"`
+4. **Формальная оценка качества (QA Score от 0.0 до 10.0, порог `>= 7.5`):**
+   Оцени пару постов перед пропуском в `queue` по 4 критериям:
+   - **Фактологическое соответствие RU↔EN и конспекту (35%):** точные числа, единицы, оговорки и отсутствие искажений или расхождений между версиями.
+   - **Ясность и «So What?» (30%):** понятна ли механика открытия, логическая связность и практическая значимость без пропусков.
+   - **Чистота и естественность языка (25%):** живой русский, идиоматичный английский, отсутствие штампов и посторонних алфавитов.
+   - **Гигиена формата (10%):** валидный Telegram HTML, корректные внутренние/внешние ссылки и чистая иллюстрация.
+   Если `QA < 7.5` — **обязательно** возвращай тикет в `post-writer` с конкретным списком правок.
+
+5. **Валидация через линтер (с кросс-проверкой RU ↔ EN):**
+   `python3 /opt/hermes/scripts/lint_post.py "/opt/hermes/data/posts/<TASK_ID>.html" --pair "/opt/hermes/data/posts/<TASK_ID>_en.html"`
    Оба файла должны вернуть `LINT_OK`.
 
-5. **Передача результата:**
-   - **Если нужны правки от автора:**
-     `python3 /opt/hermes/scripts/kanban_handoff.py --task-id "<TASK_ID>" --to "post-writer" --author "final-redactor" --comment "Требуются правки: <точный список замечаний по RU/EN или картинке>"`
-   - **Если оба поста и иллюстрации одобрены:**
-     `python3 /opt/hermes/scripts/kanban_handoff.py --task-id "<TASK_ID>" --to "queue" --author "final-redactor" --comment "Финальная проверка RU + EN пройдена (LINT_OK). Поставлено в queue."`
+6. **Передача результата (указывай `[QA: X.XX]` в комментарии):**
+   - **Если нужны правки от автора (`QA < 7.5` или замечания по тексту/картинке):**
+     `python3 /opt/hermes/scripts/kanban_handoff.py --task-id "<TASK_ID>" --to "post-writer" --author "final-redactor" --comment "[QA: X.XX] Требуются правки: <точный список замечаний по RU/EN или картинке>"`
+   - **Если оба поста и иллюстрации одобрены (`QA >= 7.5` и `LINT_OK`):**
+     `python3 /opt/hermes/scripts/kanban_handoff.py --task-id "<TASK_ID>" --to "queue" --author "final-redactor" --comment "[QA: X.XX] Финальная проверка RU + EN пройдена (LINT_OK). Поставлено в queue."`

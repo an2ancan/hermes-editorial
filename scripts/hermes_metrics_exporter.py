@@ -55,6 +55,8 @@ def collect_kanban_metrics(lines: list[str]) -> int:
     errors = 0
     lines.append("# HELP hermes_kanban_tasks Number of Kanban tasks by status and assignee.")
     lines.append("# TYPE hermes_kanban_tasks gauge")
+    lines.append("# HELP hermes_kanban_returns_total Cumulative return or rejection comments by profile.")
+    lines.append("# TYPE hermes_kanban_returns_total counter")
     if not os.path.exists(KANBAN_DB):
         return errors
     try:
@@ -63,10 +65,25 @@ def collect_kanban_metrics(lines: list[str]) -> int:
             "SELECT status, COALESCE(NULLIF(assignee, ''), 'unassigned'), COUNT(*) "
             "FROM tasks GROUP BY status, COALESCE(NULLIF(assignee, ''), 'unassigned')"
         ).fetchall()
-        conn.close()
         for status, assignee, count in rows:
             lbl = format_labels({"status": status or "unknown", "assignee": assignee})
             lines.append(f"hermes_kanban_tasks{lbl} {int(count)}")
+
+        ret_rows = conn.execute(
+            """
+            SELECT COALESCE(NULLIF(author, ''), 'unknown'), COUNT(*)
+            FROM task_comments
+            WHERE body LIKE '%Возврат%'
+               OR body LIKE '%Требуются правки%'
+               OR body LIKE '%REJECT%'
+               OR body LIKE '%DUPLICATE%'
+            GROUP BY COALESCE(NULLIF(author, ''), 'unknown')
+            """
+        ).fetchall()
+        for author, count in ret_rows:
+            lbl = format_labels({"author": author})
+            lines.append(f"hermes_kanban_returns_total{lbl} {int(count)}")
+        conn.close()
     except Exception as exc:
         errors += 1
         print(f"WARN kanban scrape failed: {exc}", file=sys.stderr)
@@ -156,6 +173,8 @@ def collect_editorial_metrics(lines: list[str], db_sizes: list[tuple[str, str, i
     lines.append("# TYPE hermes_inbox_candidates gauge")
     lines.append("# HELP hermes_editorial_published_total Published Telegram posts by language.")
     lines.append("# TYPE hermes_editorial_published_total counter")
+    lines.append("# HELP hermes_editorial_score_avg Average score_total across last 50 scored editorial items.")
+    lines.append("# TYPE hermes_editorial_score_avg gauge")
 
     if not os.path.exists(EDITORIAL_DB):
         return errors
@@ -186,6 +205,21 @@ def collect_editorial_metrics(lines: list[str], db_sizes: list[tuple[str, str, i
             ).fetchone()
             lines.append(f'hermes_editorial_published_total{{lang="ru"}} {int(ru_cnt)}')
             lines.append(f'hermes_editorial_published_total{{lang="en"}} {int(en_cnt)}')
+
+            avg_row = conn.execute(
+                """
+                SELECT COALESCE(AVG(score_total), 0.0)
+                FROM (
+                    SELECT score_total
+                    FROM editorial_items
+                    WHERE score_total IS NOT NULL
+                    ORDER BY processed_at DESC
+                    LIMIT 50
+                )
+                """
+            ).fetchone()
+            avg_score = float(avg_row[0]) if avg_row and avg_row[0] is not None else 0.0
+            lines.append(f"hermes_editorial_score_avg {avg_score:.4f}")
         conn.close()
     except Exception as exc:
         errors += 1

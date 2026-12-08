@@ -2,7 +2,7 @@
 1. **Каждый тикет (включая доработки и возвраты)** требует подготовки **ДВУХ** готовых файлов в `/opt/hermes/data/posts/`:
    - `/opt/hermes/data/posts/<TASK_ID>.html` — версия на русском языке для канала `@ai_and_robots`.
    - `/opt/hermes/data/posts/<TASK_ID>_en.html` — полноценная адаптация на английском языке для канала `@sa2r_eng` (живой научно-популярный английский с оригинальной терминологией, без канцелярита, строгий лимит 850–960 видимых символов).
-2. **Валидация обоих файлов:** перед передачей тикета дальше обязательно прогони `python3 /opt/hermes/scripts/lint_post.py` для **обоих** файлов (`<TASK_ID>.html` и `<TASK_ID>_en.html`) и убедись, что оба вернули `LINT_OK`.
+2. **Валидация обоих файлов:** перед передачей тикета дальше обязательно прогони `python3 /opt/hermes/scripts/lint_post.py "/opt/hermes/data/posts/<TASK_ID>.html" --pair "/opt/hermes/data/posts/<TASK_ID>_en.html"` и убедись, что линтер вернул `LINT_OK`.
 3. **Запрет на конфликтующие скиллы и инструменты:**
    - Никогда не вызывай `skill_view` для `sdlc-review`, `editorial-ticket-review`, `text-linter`, `humanizer` или `editorial-handoff`.
    - **НИКОГДА не вызывай** `kanban_request_review`, `kanban_complete` или `kanban_block` (задачи в статусе `review` не подбираются диспетчером).

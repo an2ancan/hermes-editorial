@@ -29,26 +29,30 @@ load_env_file("/opt/hermes/.env")
 def get_kanban_task_meta(task_id: str):
     kanban_db = Path("/root/.hermes/kanban/boards/editorial/kanban.db")
     if not kanban_db.exists():
-        return f"Post {task_id}", ""
+        return f"Post {task_id}", "", None
     try:
         with sqlite3.connect(str(kanban_db)) as conn:
             cur = conn.cursor()
             cols = [row[1] for row in cur.execute("PRAGMA table_info(tasks)").fetchall()]
             desc_col = "description" if "description" in cols else ("body" if "body" in cols else None)
             if not desc_col:
-                return f"Post {task_id}", ""
+                return f"Post {task_id}", "", None
             row = cur.execute(f"SELECT title, {desc_col} FROM tasks WHERE id = ?", (task_id,)).fetchone()
             if not row:
-                return f"Post {task_id}", ""
+                return f"Post {task_id}", "", None
             raw_title, body = row[0] or f"Post {task_id}", row[1] or ""
+            score_match = re.search(r"\[Score:\s*([0-9]+(?:\.[0-9]+)?)\]", raw_title, re.IGNORECASE)
+            if not score_match:
+                score_match = re.search(r"Score\s*:\s*([0-9]+(?:\.[0-9]+)?)", body, re.IGNORECASE)
+            score_total = float(score_match.group(1)) if score_match else None
             clean_title = re.sub(r"^\[Score:\s*[\d.]+\]\s*", "", raw_title).strip()
             url_match = re.search(r"\*\*URL:\*\*\s*(https?://\S+)", body)
             if not url_match:
                 url_match = re.search(r"https?://\S+", body)
             source_url = url_match.group(1) if (url_match and url_match.lastindex) else (url_match.group(0) if url_match else "")
-            return clean_title, source_url.rstrip(".,)")
+            return clean_title, source_url.rstrip(".,)"), score_total
     except Exception:
-        return f"Post {task_id}", ""
+        return f"Post {task_id}", "", None
 
 def send_photo_multipart(token: str, chat_id: str, caption: str, image_path: Path):
     boundary = f"----HermesBoundary{uuid.uuid4().hex}"
@@ -139,33 +143,35 @@ def main():
     msg_id = res["result"]["message_id"]
     clean_chat = str(channel).lstrip("@")
     tg_url = f"https://t.me/{clean_chat}/{msg_id}" if not str(channel).startswith("-100") else f"https://t.me/c/{str(channel)[4:]}/{msg_id}"
-    title, source_url = get_kanban_task_meta(task_id)
+    title, source_url, score_total = get_kanban_task_meta(task_id)
     item_id = source_url if source_url else task_id
 
     with sqlite3.connect(db_path) as conn:
         cur = conn.cursor()
         if args.lang == "en":
             cur.execute("""
-                INSERT INTO editorial_items (id, title, summary, telegram_published_en, telegram_post_url_en, telegram_message_id_en, telegram_text_en)
-                VALUES (?, ?, ?, 1, ?, ?, ?)
+                INSERT INTO editorial_items (id, title, summary, score_total, telegram_published_en, telegram_post_url_en, telegram_message_id_en, telegram_text_en)
+                VALUES (?, ?, ?, ?, 1, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     title = CASE WHEN editorial_items.title IS NULL OR editorial_items.title = '' THEN excluded.title ELSE editorial_items.title END,
+                    score_total = COALESCE(excluded.score_total, editorial_items.score_total),
                     telegram_published_en = 1,
                     telegram_post_url_en = excluded.telegram_post_url_en,
                     telegram_message_id_en = excluded.telegram_message_id_en,
                     telegram_text_en = excluded.telegram_text_en
-            """, (item_id, title, text[:250], tg_url, msg_id, text))
+            """, (item_id, title, text[:250], score_total, tg_url, msg_id, text))
         else:
             cur.execute("""
-                INSERT INTO editorial_items (id, title, summary, telegram_published, telegram_post_url, telegram_message_id, telegram_text)
-                VALUES (?, ?, ?, 1, ?, ?, ?)
+                INSERT INTO editorial_items (id, title, summary, score_total, telegram_published, telegram_post_url, telegram_message_id, telegram_text)
+                VALUES (?, ?, ?, ?, 1, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     title = CASE WHEN editorial_items.title IS NULL OR editorial_items.title = '' THEN excluded.title ELSE editorial_items.title END,
+                    score_total = COALESCE(excluded.score_total, editorial_items.score_total),
                     telegram_published = 1,
                     telegram_post_url = excluded.telegram_post_url,
                     telegram_message_id = excluded.telegram_message_id,
                     telegram_text = excluded.telegram_text
-            """, (item_id, title, text[:250], tg_url, msg_id, text))
+            """, (item_id, title, text[:250], score_total, tg_url, msg_id, text))
         conn.commit()
 
     print(f"SUCCESS [{args.lang}] ({mode}): Пост опубликован: {tg_url} | БД обновлена (id={item_id})")
