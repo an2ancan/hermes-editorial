@@ -5,6 +5,7 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HERMES_HOME="${HERMES_HOME:-/root/.hermes}"
 OPT_HERMES="${OPT_HERMES:-/opt/hermes}"
 SEARXNG_DIR="${SEARXNG_DIR:-/opt/searxng}"
+MONITORING_DIR="${MONITORING_DIR:-/opt/monitoring}"
 
 echo "=== Hermes Editorial Bootstrap ==="
 echo "Repo:        $REPO_DIR"
@@ -80,25 +81,29 @@ for prof in collector fact-checker final-redactor info-summarizer post-writer; d
   cp -a "$REPO_DIR/skills/telegram-news-author.md" "$HERMES_HOME/profiles/$prof/skills/telegram-news-author.md"
 done
 
-# 7. Infrastructure: SearXNG + Docker sandbox image + systemd
-echo "[7/7] Configuring SearXNG and systemd..."
-mkdir -p "$SEARXNG_DIR/config"
+# 7. Infrastructure: SearXNG + Monitoring + Docker sandbox image + systemd
+echo "[7/7] Configuring SearXNG, monitoring, and systemd..."
+mkdir -p "$SEARXNG_DIR/config" "$MONITORING_DIR"
 cp "$REPO_DIR/infra/searxng/docker-compose.yml" "$SEARXNG_DIR/docker-compose.yml"
 cp "$REPO_DIR/infra/searxng/config/settings.yml" "$SEARXNG_DIR/config/settings.yml"
+cp -a "$REPO_DIR/infra/monitoring/." "$MONITORING_DIR/"
 
 if command -v docker >/dev/null 2>&1; then
   docker pull nousresearch/hermes-sandbox:desktop || true
   docker compose -f "$SEARXNG_DIR/docker-compose.yml" up -d || true
+  docker compose -f "$MONITORING_DIR/docker-compose.yml" up -d || true
 else
-  echo "  -> Docker not found; install Docker to run SearXNG and hermes-sandbox."
+  echo "  -> Docker not found; install Docker to run SearXNG, monitoring, and hermes-sandbox."
 fi
 
 if [ -d /etc/systemd/system ]; then
   cp "$REPO_DIR/infra/systemd/hermes-dashboard.service" /etc/systemd/system/hermes-dashboard.service
   cp "$REPO_DIR/infra/systemd/editorial-watcher.service" /etc/systemd/system/editorial-watcher.service
+  cp "$REPO_DIR/infra/systemd/hermes-metrics-exporter.service" /etc/systemd/system/hermes-metrics-exporter.service
   systemctl daemon-reload || true
   systemctl enable hermes-dashboard.service || true
   systemctl enable editorial-watcher.service || true
+  systemctl enable hermes-metrics-exporter.service || true
 fi
 
 echo "=== Setup complete! ==="
@@ -106,4 +111,4 @@ echo "Next steps:"
 echo "  1. Install Hermes Agent if not installed: https://github.com/NousResearch/hermes-agent (commit 8fc0374447)"
 echo "  2. Edit $HERMES_HOME/.env and $OPT_HERMES/config/telegram.env with your API keys & Telegram tokens"
 echo "  3. Replace YOUR_TELEGRAM_CHAT_ID in $HERMES_HOME/cron/jobs.json and $HERMES_HOME/profiles/trend-analyst/cron/jobs.json"
-echo "  4. Authenticate providers (e.g. hermes auth) and start: systemctl start hermes-dashboard editorial-watcher"
+echo "  4. Authenticate providers (e.g. hermes auth) and start: systemctl start hermes-dashboard editorial-watcher hermes-metrics-exporter"

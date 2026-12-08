@@ -24,6 +24,7 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HERMES_HOME="${HERMES_HOME:-/root/.hermes}"
 OPT_HERMES="${OPT_HERMES:-/opt/hermes}"
 SEARXNG_DIR="${SEARXNG_DIR:-/opt/searxng}"
+MONITORING_DIR="${MONITORING_DIR:-/opt/monitoring}"
 
 RSYNC_OPTS=(-a --exclude='__pycache__' --exclude='*.pyc')
 if $DRY_RUN; then
@@ -46,6 +47,10 @@ echo "[1/6] Syncing scripts and data tools..."
 WATCHER_SCRIPT_CHANGED=false
 if [ ! -e "$OPT_HERMES/scripts/editorial_watcher.py" ] || ! cmp -s "$REPO_DIR/scripts/editorial_watcher.py" "$OPT_HERMES/scripts/editorial_watcher.py"; then
   WATCHER_SCRIPT_CHANGED=true
+fi
+EXPORTER_SCRIPT_CHANGED=false
+if [ ! -e "$OPT_HERMES/scripts/hermes_metrics_exporter.py" ] || ! cmp -s "$REPO_DIR/scripts/hermes_metrics_exporter.py" "$OPT_HERMES/scripts/hermes_metrics_exporter.py"; then
+  EXPORTER_SCRIPT_CHANGED=true
 fi
 run_cmd mkdir -p "$OPT_HERMES/scripts" "$OPT_HERMES/data"
 rsync "${RSYNC_OPTS[@]}" "$REPO_DIR/scripts/" "$OPT_HERMES/scripts/"
@@ -177,10 +182,39 @@ else
   echo "  -> SearXNG config unchanged"
 fi
 
+MONITORING_CHANGED=false
+if [ ! -d "$MONITORING_DIR" ]; then
+  MONITORING_CHANGED=true
+elif [ -n "$(rsync -a --delete --exclude='.env' --dry-run --itemize-changes "$REPO_DIR/infra/monitoring/" "$MONITORING_DIR/")" ]; then
+  MONITORING_CHANGED=true
+fi
+
+if $MONITORING_CHANGED; then
+  run_cmd mkdir -p "$MONITORING_DIR"
+  rsync "${RSYNC_OPTS[@]}" --delete --exclude='.env' "$REPO_DIR/infra/monitoring/" "$MONITORING_DIR/"
+  if command -v docker >/dev/null 2>&1; then
+    run_cmd docker compose -f "$MONITORING_DIR/docker-compose.yml" up -d
+  else
+    echo "  -> Warning: docker not found; skipped monitoring compose up"
+  fi
+else
+  echo "  -> Monitoring config unchanged"
+  if command -v docker >/dev/null 2>&1; then
+    for cname in hermes-node-exporter hermes-prometheus hermes-grafana; do
+      if [ "$(docker inspect -f '{{.State.Running}}' "$cname" 2>/dev/null || echo false)" != "true" ]; then
+        run_cmd docker compose -f "$MONITORING_DIR/docker-compose.yml" up -d
+        break
+      fi
+    done
+  fi
+fi
+
 UNIT_CHANGED=false
 UNIT_DEST="/etc/systemd/system/hermes-dashboard.service"
 WATCHER_UNIT_CHANGED=false
 WATCHER_UNIT_DEST="/etc/systemd/system/editorial-watcher.service"
+EXPORTER_UNIT_CHANGED=false
+EXPORTER_UNIT_DEST="/etc/systemd/system/hermes-metrics-exporter.service"
 if [ -d /etc/systemd/system ]; then
   if [ ! -e "$UNIT_DEST" ] || ! cmp -s "$REPO_DIR/infra/systemd/hermes-dashboard.service" "$UNIT_DEST"; then
     UNIT_CHANGED=true
@@ -205,6 +239,19 @@ if [ -d /etc/systemd/system ]; then
     run_cmd systemctl restart editorial-watcher
   else
     echo "  -> editorial-watcher restart not needed"
+  fi
+
+  if [ ! -e "$EXPORTER_UNIT_DEST" ] || ! cmp -s "$REPO_DIR/infra/systemd/hermes-metrics-exporter.service" "$EXPORTER_UNIT_DEST"; then
+    EXPORTER_UNIT_CHANGED=true
+    run_cmd cp "$REPO_DIR/infra/systemd/hermes-metrics-exporter.service" "$EXPORTER_UNIT_DEST"
+    run_cmd systemctl daemon-reload
+    run_cmd systemctl enable hermes-metrics-exporter.service
+  fi
+
+  if $EXPORTER_UNIT_CHANGED || $EXPORTER_SCRIPT_CHANGED || ! systemctl is-active --quiet hermes-metrics-exporter; then
+    run_cmd systemctl restart hermes-metrics-exporter
+  else
+    echo "  -> hermes-metrics-exporter restart not needed"
   fi
 fi
 
@@ -246,11 +293,43 @@ if command -v systemctl >/dev/null 2>&1; then
     echo "ERROR: editorial-watcher.service is not active" >&2
     exit 1
   fi
+  if systemctl is-active --quiet hermes-metrics-exporter; then
+    echo "  -> hermes-metrics-exporter.service is active"
+  elif $DRY_RUN; then
+    echo "  -> [dry-run] hermes-metrics-exporter.service not yet active on host"
+  else
+    echo "ERROR: hermes-metrics-exporter.service is not active" >&2
+    exit 1
+  fi
 fi
 
 if command -v curl >/dev/null 2>&1; then
   curl -fsS -o /dev/null http://127.0.0.1:8888/
   echo "  -> SearXNG HTTP health OK (127.0.0.1:8888)"
+  if curl -fs -o /dev/null http://127.0.0.1:9108/healthz; then
+    echo "  -> Metrics exporter HTTP health OK (127.0.0.1:9108)"
+  elif $DRY_RUN; then
+    echo "  -> [dry-run] Metrics exporter not yet listening on 127.0.0.1:9108"
+  else
+    echo "ERROR: Metrics exporter health check failed (127.0.0.1:9108)" >&2
+    exit 1
+  fi
+  if curl -fs -o /dev/null http://127.0.0.1:9090/-/healthy; then
+    echo "  -> Prometheus HTTP health OK (127.0.0.1:9090)"
+  elif $DRY_RUN; then
+    echo "  -> [dry-run] Prometheus not yet listening on 127.0.0.1:9090"
+  else
+    echo "ERROR: Prometheus health check failed (127.0.0.1:9090)" >&2
+    exit 1
+  fi
+  if curl -fs -o /dev/null http://127.0.0.1:3000/api/health; then
+    echo "  -> Grafana HTTP health OK (127.0.0.1:3000)"
+  elif $DRY_RUN; then
+    echo "  -> [dry-run] Grafana not yet listening on 127.0.0.1:3000"
+  else
+    echo "ERROR: Grafana health check failed (127.0.0.1:3000)" >&2
+    exit 1
+  fi
 fi
 
 echo "=== Deploy complete ==="

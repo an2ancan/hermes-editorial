@@ -10,12 +10,12 @@ It automates source harvesting, freshness & duplicate filtering, fact-checking, 
   - **Weekly Trend Watch**: `trend-analyst`, `trend-reviewer`
   - **Support**: `scout`, `verifier`
 - `skills/` — Shared editorial skills (`editorial/*` and `telegram-news-author.md`).
-- `scripts/` — Python & Bash automation scripts deployed to `/opt/hermes/scripts/` (background `editorial_watcher.py`, candidate prep, Kanban handoff/reject, post linter, FTS5 memory tool, Telegram publisher, Reddit draft generator, and Trend Watch pipeline).
+- `scripts/` — Python & Bash automation scripts deployed to `/opt/hermes/scripts/` (background `editorial_watcher.py`, Prometheus `hermes_metrics_exporter.py`, candidate prep, Kanban handoff/reject, post linter, FTS5 memory tool, Telegram publisher, Reddit draft generator, and Trend Watch pipeline).
 - `data/` — SQLite schema (`schema.sql`), curated source seed (`seed_sources.sql`, `sources.md`), and DB check utilities (`data/tools/`).
 - `config/` — Sanitized root Hermes config (`hermes-config.yaml`) and `telegram.env.example`.
 - `cron/` — Root scheduled jobs (`daily-news-digest`).
 - `kanban/` — Editorial Kanban board definition (`board.json`).
-- `infra/` — Local SearXNG (`docker-compose.yml` + `settings.yml`), `systemd` units (`hermes-dashboard.service`, `editorial-watcher.service`), and pinned Python requirements (`requirements-trends.txt`) for `/opt/hermes/.venv-trends`.
+- `infra/` — Local SearXNG (`docker-compose.yml` + `settings.yml`), monitoring stack (`infra/monitoring/` with Prometheus, Grafana, `node_exporter`, and provisioned dashboards), `systemd` units (`hermes-dashboard.service`, `editorial-watcher.service`, `hermes-metrics-exporter.service`), and pinned Python requirements (`requirements-trends.txt`) for `/opt/hermes/.venv-trends`.
 - `setup.sh` — Idempotent bootstrap script for Ubuntu hosts.
 - `deploy.sh` — Safe, idempotent VPS deployment script (`--dry-run`, `--restart-dashboard`) used by CD.
 
@@ -44,8 +44,22 @@ It automates source harvesting, freshness & duplicate filtering, fact-checking, 
    ```
 4. **Start the services & cron**:
    ```bash
-   sudo systemctl start hermes-dashboard editorial-watcher
+   sudo systemctl start hermes-dashboard editorial-watcher hermes-metrics-exporter
    ```
+
+## Monitoring (Grafana + Prometheus)
+
+The repository includes a pre-provisioned monitoring stack (`infra/monitoring/` + `hermes-metrics-exporter.service`) bound exclusively to `127.0.0.1`:
+- **Grafana** (`127.0.0.1:3000`) with auto-provisioned **Hermes Editorial — Operations & Tokens** dashboard:
+  - Host RAM, Swap, and `/` SSD usage (`node_exporter` on `127.0.0.1:9100`)
+  - SQLite DB sizes (`editorial.db`, `kanban.db`, `state.db` per profile)
+  - Kanban tickets by status and profile/assignee (`hermes_kanban_tasks`), plus `candidate_inbox` and RU/EN published post counters
+  - Cumulative & hourly LLM token usage and estimated USD cost by model and profile (`hermes_tokens_total`, `hermes_estimated_cost_usd_total`)
+- **Access via SSH tunnel**:
+  ```bash
+  ssh -L 3000:127.0.0.1:3000 hermes-vps
+  ```
+  Then open `http://localhost:3000` (default login: `admin` / `hermes-local-admin`; override via `/opt/monitoring/.env` with `GRAFANA_ADMIN_USER` and `GRAFANA_ADMIN_PASSWORD`).
 
 ## Background Watcher & Scheduled Jobs
 

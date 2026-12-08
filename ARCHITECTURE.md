@@ -258,6 +258,7 @@ Managed by Hermes Agent's built-in Kanban subsystem and helper scripts:
 | Script | Purpose | Primary Caller |
 |---|---|---|
 | `scripts/editorial_watcher.py` | Background RSS + SearXNG poller, inbox writer, event-driven `collector` trigger | `editorial-watcher.service` |
+| `scripts/hermes_metrics_exporter.py` | Read-only SQLite Prometheus exporter (`:9108/metrics`) for tickets, tokens, and DB sizes | `hermes-metrics-exporter.service` |
 | `scripts/prepare_candidates.py` | Candidate collector & deduplicator (`--from-inbox` or direct RSS/RR scan) | `collector` |
 | `scripts/check_ticket.py` | Pre-ticket URL & FTS5 keyword duplicate check (`editorial.db` + `kanban.db`) | `collector` |
 | `scripts/create_ticket.py` | Creates `ready` ticket for `info-summarizer` with 72h freshness & duplicate guards | `collector` |
@@ -291,6 +292,12 @@ Managed by Hermes Agent's built-in Kanban subsystem and helper scripts:
 - **`systemd` Services (`infra/systemd/`)**:
   - `hermes-dashboard.service`: runs `/root/.local/bin/hermes dashboard` (`After=network.target docker.service`).
   - `editorial-watcher.service`: runs `/usr/bin/python3 /opt/hermes/scripts/editorial_watcher.py` (`MemoryMax=256M`, `Restart=always`, `RestartSec=15`).
+  - `hermes-metrics-exporter.service`: runs `/usr/bin/python3 /opt/hermes/scripts/hermes_metrics_exporter.py` on `127.0.0.1:9108` (`MemoryMax=64M`, 25s scrape cache, read-only SQLite access).
+- **Monitoring Stack (`infra/monitoring/` → `/opt/monitoring/`)**:
+  - All monitoring ports bind strictly to `127.0.0.1` (`network_mode: host`):
+    - `node-exporter` (`127.0.0.1:9100`, `mem_limit: 32m`): host CPU, RAM, Swap, and `/` SSD filesystem metrics.
+    - `prometheus` (`127.0.0.1:9090`, `mem_limit: 192m`, 30d TSDB retention, 30s scrape): scrapes `node` (`:9100`) and `hermes_editorial` (`:9108`).
+    - `grafana` (`127.0.0.1:3000`, `mem_limit: 192m`): pre-provisioned Prometheus datasource (`uid: prometheus`) and dashboard `Hermes Editorial — Operations & Tokens` (`hermes-editorial.json`). Access via `ssh -L 3000:127.0.0.1:3000 hermes-vps`.
 - **Hermes Cron Schedules**:
   - `default`: `daily-news-digest` (`0 21 * * *`) → admin Telegram digest.
   - `collector`: `editorial-collector` (`every 480m`, fallback when `editorial-watcher.service` is active).

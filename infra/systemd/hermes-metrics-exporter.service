@@ -1,0 +1,15 @@
+[Unit]
+Description=Hermes Editorial Prometheus Metrics Exporter
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/hermes
+ExecStart=/usr/bin/python3 /opt/hermes/scripts/hermes_metrics_exporter.py
+Restart=always
+RestartSec=10
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target
