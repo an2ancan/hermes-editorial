@@ -6,6 +6,7 @@ candidate_inbox/published counts, and SQLite database sizes strictly read-only.
 """
 
 import argparse
+from datetime import datetime, timezone
 import glob
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
@@ -156,6 +157,73 @@ def collect_token_metrics(lines: list[str]) -> tuple[int, list[tuple[str, str, i
     return errors, db_sizes
 
 
+def _parse_iso_age(raw: str, now_utc: datetime) -> float | None:
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return max(0.0, (now_utc - dt).total_seconds())
+    except Exception:
+        return None
+
+
+def collect_watcher_metrics(conn: sqlite3.Connection, tables: set[str], lines: list[str]) -> None:
+    now_utc = datetime.now(timezone.utc)
+    state_map: dict[str, str] = {}
+    if "watcher_state" in tables:
+        for k, v in conn.execute("SELECT key, value FROM watcher_state"):
+            if k and v is not None:
+                state_map[k] = str(v)
+
+    lines.append("# HELP hermes_watcher_heartbeat_age_seconds Seconds since last editorial-watcher heartbeat.")
+    lines.append("# TYPE hermes_watcher_heartbeat_age_seconds gauge")
+    hb_age = _parse_iso_age(state_map.get("last_heartbeat_at", ""), now_utc)
+    if hb_age is not None:
+        lines.append(f"hermes_watcher_heartbeat_age_seconds {hb_age:.1f}")
+
+    lines.append("# HELP hermes_watcher_last_rss_poll_age_seconds Seconds since last RSS poll.")
+    lines.append("# TYPE hermes_watcher_last_rss_poll_age_seconds gauge")
+    rss_age = _parse_iso_age(state_map.get("last_rss_poll_at", ""), now_utc)
+    if rss_age is not None:
+        lines.append(f"hermes_watcher_last_rss_poll_age_seconds {rss_age:.1f}")
+
+    lines.append("# HELP hermes_watcher_last_searxng_poll_age_seconds Seconds since last SearXNG poll.")
+    lines.append("# TYPE hermes_watcher_last_searxng_poll_age_seconds gauge")
+    sx_age = _parse_iso_age(state_map.get("last_searxng_poll_at", ""), now_utc)
+    if sx_age is not None:
+        lines.append(f"hermes_watcher_last_searxng_poll_age_seconds {sx_age:.1f}")
+
+    lines.append("# HELP hermes_watcher_backpressure_active Whether watcher normal-batch backpressure is active (0 or 1).")
+    lines.append("# TYPE hermes_watcher_backpressure_active gauge")
+    bp = 1 if state_map.get("backpressure_active") == "1" else 0
+    lines.append(f"hermes_watcher_backpressure_active {bp}")
+
+    lines.append("# HELP hermes_watcher_polls_total Cumulative poll cycles completed by editorial-watcher.")
+    lines.append("# TYPE hermes_watcher_polls_total counter")
+    lines.append(f'hermes_watcher_polls_total{{kind="rss"}} {int(state_map.get("rss_polls_total", 0) or 0)}')
+    lines.append(f'hermes_watcher_polls_total{{kind="searxng"}} {int(state_map.get("searxng_polls_total", 0) or 0)}')
+
+    lines.append("# HELP hermes_watcher_collector_triggers_total Cumulative event-driven collector invocations by outcome.")
+    lines.append("# TYPE hermes_watcher_collector_triggers_total counter")
+    lines.append(f'hermes_watcher_collector_triggers_total{{outcome="ok"}} {int(state_map.get("collector_triggers_ok_total", 0) or 0)}')
+    lines.append(f'hermes_watcher_collector_triggers_total{{outcome="error"}} {int(state_map.get("collector_triggers_error_total", 0) or 0)}')
+
+    lines.append("# HELP hermes_watcher_sources_status Polled RSS sources in healthy (ok) vs backoff state.")
+    lines.append("# TYPE hermes_watcher_sources_status gauge")
+    if "source_poll_state" in tables:
+        ok_cnt, backoff_cnt = conn.execute(
+            """
+            SELECT COALESCE(SUM(CASE WHEN consecutive_errors = 0 THEN 1 ELSE 0 END), 0),
+                   COALESCE(SUM(CASE WHEN backoff_until > datetime('now') THEN 1 ELSE 0 END), 0)
+            FROM source_poll_state
+            """
+        ).fetchone()
+        lines.append(f'hermes_watcher_sources_status{{state="ok"}} {int(ok_cnt)}')
+        lines.append(f'hermes_watcher_sources_status{{state="backoff"}} {int(backoff_cnt)}')
+
+
 def collect_editorial_metrics(lines: list[str], db_sizes: list[tuple[str, str, int]]) -> int:
     errors = 0
     if os.path.exists(KANBAN_DB):
@@ -220,6 +288,7 @@ def collect_editorial_metrics(lines: list[str], db_sizes: list[tuple[str, str, i
             ).fetchone()
             avg_score = float(avg_row[0]) if avg_row and avg_row[0] is not None else 0.0
             lines.append(f"hermes_editorial_score_avg {avg_score:.4f}")
+        collect_watcher_metrics(conn, tables, lines)
         conn.close()
     except Exception as exc:
         errors += 1

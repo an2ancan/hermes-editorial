@@ -897,6 +897,216 @@
       "title": "QA Returns & Rejections (Selected Range)",
       "type": "bargauge",
       "description": "Return/rejection comments per profile (`Возврат`, `Требуются правки`, `REJECT`, `DUPLICATE`) added during the selected time range (`$__range`)."
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 54
+      },
+      "id": 104,
+      "title": "Background Watcher Health",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Seconds since the last editorial-watcher main loop heartbeat. Green < 120s, Yellow 120-300s, Red > 300s.",
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 120
+              },
+              {
+                "color": "red",
+                "value": 300
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 0,
+        "y": 55
+      },
+      "id": 20,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "expr": "hermes_watcher_heartbeat_age_seconds",
+          "legendFormat": "Heartbeat Age",
+          "refId": "A"
+        }
+      ],
+      "title": "Watcher Heartbeat Age",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Seconds since the last RSS (15m interval) and SearXNG (60m interval) polls.",
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1800
+              },
+              {
+                "color": "red",
+                "value": 4200
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 6,
+        "y": 55
+      },
+      "id": 21,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "expr": "hermes_watcher_last_rss_poll_age_seconds",
+          "legendFormat": "RSS",
+          "refId": "A"
+        },
+        {
+          "expr": "hermes_watcher_last_searxng_poll_age_seconds",
+          "legendFormat": "SearXNG",
+          "refId": "B"
+        }
+      ],
+      "title": "Last Poll Age (RSS / SearXNG)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "RSS feed sources currently healthy (ok) vs temporarily in error backoff.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 12,
+        "y": 55
+      },
+      "id": 22,
+      "options": {
+        "displayMode": "gradient",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "expr": "hermes_watcher_sources_status",
+          "legendFormat": "{{state}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Watcher Sources (OK vs Backoff)",
+      "type": "bargauge"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Poll cycles (RSS/SearXNG) and event-driven collector triggers completed during the selected time range ($__range).",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 18,
+        "y": 55
+      },
+      "id": 23,
+      "options": {
+        "displayMode": "gradient",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "expr": "increase(hermes_watcher_polls_total[$__range])",
+          "instant": true,
+          "legendFormat": "poll:{{kind}}",
+          "refId": "A"
+        },
+        {
+          "expr": "increase(hermes_watcher_collector_triggers_total[$__range])",
+          "instant": true,
+          "legendFormat": "trigger:{{outcome}}",
+          "refId": "B"
+        }
+      ],
+      "title": "Watcher Polls & Triggers (Selected Range)",
+      "type": "bargauge"
     }
   ],
   "refresh": "30s",
@@ -983,5 +1193,5 @@
   "timezone": "browser",
   "title": "Hermes Editorial — Operations & Tokens",
   "uid": "hermes-editorial-overview",
-  "version": 3
+  "version": 4
 }

@@ -74,6 +74,7 @@ RSS_URL_HINTS = ("rss", "feed", "atom", ".xml", "export.arxiv.org")
 
 USER_AGENT = "Mozilla/5.0 (compatible; HermesEditorialWatcher/1.0)"
 _STOP_REQUESTED = False
+_LAST_BACKPRESSURE_LOG: tuple[tuple[int, int] | None, float] = (None, 0.0)
 
 
 def _handle_signal(signum, _frame):
@@ -540,6 +541,10 @@ def poll_rss_batch(conn: sqlite3.Connection, now: datetime) -> tuple[int, int]:
     # Prioritize primary categories before aggregators when deduplicating within batch
     all_items.sort(key=lambda x: (0 if x["category"] in BREAKING_CATEGORIES else 1, x["published_at"]))
     inserted, breaking = insert_candidates(conn, all_items, known_urls, known_titles)
+    set_watcher_ts(conn, "last_rss_poll_at", datetime.now(timezone.utc))
+    set_watcher_kv(conn, "last_rss_inserted", str(inserted))
+    set_watcher_kv(conn, "last_rss_errors", str(errors))
+    inc_watcher_counter(conn, "rss_polls_total")
     log(
         f"RSS poll: feeds={len(due_sources)} 304={not_modified} errors={errors} "
         f"raw={len(all_items)} inserted={inserted} breaking={breaking}"
@@ -603,6 +608,10 @@ def poll_searxng_batch(conn: sqlite3.Connection, now: datetime) -> tuple[int, in
 
     all_items.sort(key=lambda x: (0 if x["category"] in BREAKING_CATEGORIES else 1, x["published_at"]))
     inserted, breaking = insert_candidates(conn, all_items, known_urls, known_titles)
+    set_watcher_ts(conn, "last_searxng_poll_at", datetime.now(timezone.utc))
+    set_watcher_kv(conn, "last_searxng_inserted", str(inserted))
+    set_watcher_kv(conn, "last_searxng_errors", str(errors))
+    inc_watcher_counter(conn, "searxng_polls_total")
     log(
         f"SearXNG poll: batch={len(batch)}/{len(non_rss)} errors={errors} "
         f"raw={len(all_items)} inserted={inserted} breaking={breaking}"
@@ -635,7 +644,7 @@ def get_watcher_ts(conn: sqlite3.Connection, key: str) -> datetime | None:
         return None
 
 
-def set_watcher_ts(conn: sqlite3.Connection, key: str, dt: datetime) -> None:
+def set_watcher_kv(conn: sqlite3.Connection, key: str, value: str) -> None:
     conn.execute(
         """
         INSERT INTO watcher_state (key, value, updated_at)
@@ -644,9 +653,27 @@ def set_watcher_ts(conn: sqlite3.Connection, key: str, dt: datetime) -> None:
             value = excluded.value,
             updated_at = datetime('now')
         """,
-        (key, dt.astimezone(timezone.utc).isoformat()),
+        (key, value),
     )
     conn.commit()
+
+
+def inc_watcher_counter(conn: sqlite3.Connection, key: str, delta: int = 1) -> None:
+    conn.execute(
+        """
+        INSERT INTO watcher_state (key, value, updated_at)
+        VALUES (?, ?, datetime('now'))
+        ON CONFLICT(key) DO UPDATE SET
+            value = CAST(COALESCE(NULLIF(watcher_state.value, ''), '0') AS INTEGER) + ?,
+            updated_at = datetime('now')
+        """,
+        (key, str(delta), delta),
+    )
+    conn.commit()
+
+
+def set_watcher_ts(conn: sqlite3.Connection, key: str, dt: datetime) -> None:
+    set_watcher_kv(conn, key, dt.astimezone(timezone.utc).isoformat())
 
 
 def get_queue_depth() -> int:
@@ -665,11 +692,13 @@ def get_queue_depth() -> int:
 
 
 def evaluate_and_trigger(conn: sqlite3.Connection, now: datetime, no_trigger: bool) -> None:
+    global _LAST_BACKPRESSURE_LOG
     pending_total, breaking_count = conn.execute(
         "SELECT count(*), COALESCE(SUM(CASE WHEN tier='breaking' THEN 1 ELSE 0 END), 0) "
         "FROM candidate_inbox WHERE status = 'pending'"
     ).fetchone()
     if not pending_total:
+        set_watcher_kv(conn, "backpressure_active", "0")
         return
 
     oldest_breaking_row = conn.execute(
@@ -690,11 +719,18 @@ def evaluate_and_trigger(conn: sqlite3.Connection, now: datetime, no_trigger: bo
     if reason is None:
         queue_depth = get_queue_depth()
         if queue_depth >= QUEUE_BACKPRESSURE:
-            log(
-                f"Backpressure active: queue_depth={queue_depth} >= {QUEUE_BACKPRESSURE}, "
-                f"holding {pending_total} pending normal items"
-            )
+            set_watcher_kv(conn, "backpressure_active", "1")
+            cur_state = (queue_depth, pending_total)
+            now_m = time.monotonic()
+            if _LAST_BACKPRESSURE_LOG[0] != cur_state or (now_m - _LAST_BACKPRESSURE_LOG[1]) >= 900.0:
+                log(
+                    f"Backpressure active: queue_depth={queue_depth} >= {QUEUE_BACKPRESSURE}, "
+                    f"holding {pending_total} pending normal items"
+                )
+                _LAST_BACKPRESSURE_LOG = (cur_state, now_m)
             return
+        set_watcher_kv(conn, "backpressure_active", "0")
+        _LAST_BACKPRESSURE_LOG = (None, 0.0)
         if since_last_sec >= COLLECTOR_COOLDOWN_SEC and (
             pending_total >= NORMAL_BATCH_MIN or since_last_sec >= NORMAL_MAX_WAIT_SEC
         ):
@@ -702,6 +738,8 @@ def evaluate_and_trigger(conn: sqlite3.Connection, now: datetime, no_trigger: bo
                 f"normal (pending={pending_total}, queue_depth={queue_depth}, "
                 f"since_last={int(since_last_sec)}s)"
             )
+    else:
+        set_watcher_kv(conn, "backpressure_active", "0")
 
     if reason is None:
         return
@@ -766,6 +804,7 @@ def evaluate_and_trigger(conn: sqlite3.Connection, now: datetime, no_trigger: bo
             )
             conn.commit()
             set_watcher_ts(conn, "last_collector_run_at", datetime.now(timezone.utc))
+            inc_watcher_counter(conn, "collector_triggers_ok_total")
             log(f"Collector completed OK; marked {len(dispatched_ids)} items consumed")
         else:
             conn.execute(
@@ -774,6 +813,7 @@ def evaluate_and_trigger(conn: sqlite3.Connection, now: datetime, no_trigger: bo
                 dispatched_ids,
             )
             conn.commit()
+            inc_watcher_counter(conn, "collector_triggers_error_total")
             log(f"ERROR collector exited with code {proc.returncode}; reverted items to pending")
     except Exception as exc:
         if dispatched_ids:
@@ -784,6 +824,7 @@ def evaluate_and_trigger(conn: sqlite3.Connection, now: datetime, no_trigger: bo
                 dispatched_ids,
             )
             conn.commit()
+        inc_watcher_counter(conn, "collector_triggers_error_total")
         log(f"ERROR triggering collector: {exc}")
     finally:
         fcntl.flock(lock_fd, fcntl.LOCK_UN)
@@ -814,6 +855,7 @@ def main() -> int:
         while not _STOP_REQUESTED:
             now_mono = time.monotonic()
             now_utc = datetime.now(timezone.utc)
+            set_watcher_ts(conn, "last_heartbeat_at", now_utc)
 
             if args.once or (now_mono - last_rss_at >= RSS_INTERVAL_SEC):
                 poll_rss_batch(conn, now_utc)
