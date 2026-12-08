@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+from difflib import SequenceMatcher
+import html
 import json
 import os
 from pathlib import Path
@@ -12,6 +14,7 @@ KANBAN_DB = Path(
     os.environ.get("KANBAN_DB_PATH", "/root/.hermes/kanban/boards/editorial/kanban.db")
 )
 EDITORIAL_DB = Path(os.environ.get("EDITORIAL_DB_PATH", "/opt/hermes/data/editorial.db"))
+HERMES_BIN = os.environ.get("HERMES_BIN", "/root/.local/bin/hermes")
 POSTS_DIR = Path("/opt/hermes/data/posts")
 IMAGES_DIR = Path("/opt/hermes/data/images")
 PUBLISH_SCRIPT = Path("/opt/hermes/scripts/publish_telegram.py")
@@ -25,10 +28,45 @@ TG_LINK_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 
+STOPWORDS = {
+    "about", "after", "also", "been", "before", "being", "between", "both",
+    "could", "during", "first", "from", "have", "here", "into", "just",
+    "more", "most", "much", "over", "said", "same", "some", "such", "than",
+    "that", "their", "them", "then", "there", "these", "they", "this",
+    "through", "under", "very", "were", "what", "when", "where", "which",
+    "while", "with", "would", "your", "более", "будет", "были", "было",
+    "быть", "всех", "всего", "даже", "если", "есть", "затем", "здесь",
+    "или", "источник", "когда", "которая", "которые", "который", "лишь",
+    "между", "может", "можно", "назад", "наши", "него", "нее", "них",
+    "однако", "очень", "после", "почти", "причем", "против", "свои", "себя",
+    "сейчас", "также", "такие", "такой", "теперь", "только", "чтобы", "этих",
+    "этого", "этом", "этот",
+}
+
 
 def extract_score(title: str) -> float:
     m = re.search(r"\[Score:\s*([0-9]+(?:\.[0-9]+)?)\]", title or "", re.IGNORECASE)
     return float(m.group(1)) if m else 0.0
+
+
+def _clean_title(title: str) -> str:
+    return re.sub(r"^\[Score:\s*[\d.]+\]\s*", "", title or "", flags=re.IGNORECASE).strip()
+
+
+def _strip_html(raw: str) -> str:
+    txt = re.sub(r"<[^>]+>", " ", raw or "")
+    return re.sub(r"\s+", " ", html.unescape(txt)).strip()
+
+
+def _norm_title(t: str) -> str:
+    t = _clean_title(t).lower()
+    t = re.sub(r"[^a-zA-Zа-яА-Я0-9\s]", " ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _sig_tokens(text: str) -> set[str]:
+    words = re.findall(r"[a-zA-Zа-яА-Я0-9]{4,}", (text or "").lower())
+    return {w for w in words if w not in STOPWORDS and not w.isdigit()}
 
 
 def _norm_url(u: str) -> str:
@@ -149,6 +187,155 @@ def _get_pub_status(task_id: str, body: str):
     except Exception:
         pass
     return False, False
+
+
+def _find_suspicious_duplicates(
+    title: str,
+    post_text: str,
+    editorial_db: Path = EDITORIAL_DB,
+    days: int = 14,
+) -> list[dict]:
+    """Find recently published editorial_items that look semantically close to candidate."""
+    if not editorial_db.exists():
+        return []
+
+    cand_nt = _norm_title(title)
+    cand_tokens = _sig_tokens(f"{_clean_title(title)} {post_text[:300]}")
+    if not cand_nt and not cand_tokens:
+        return []
+
+    scored: dict[str, tuple[float, dict]] = {}
+    try:
+        with sqlite3.connect(f"file:{editorial_db}?mode=ro", uri=True, timeout=10.0) as conn:
+            rows = conn.execute(
+                """
+                SELECT id, title, summary, processed_at
+                FROM editorial_items
+                WHERE (telegram_published = 1 OR telegram_published_en = 1)
+                  AND processed_at >= datetime('now', ?)
+                ORDER BY processed_at DESC
+                LIMIT 200
+                """,
+                (f"-{days} days",),
+            ).fetchall()
+
+            for item_id, pub_title, pub_summary, pub_at in rows:
+                pub_nt = _norm_title(pub_title or "")
+                title_ratio = (
+                    SequenceMatcher(None, cand_nt, pub_nt).ratio()
+                    if cand_nt and pub_nt
+                    else 0.0
+                )
+                pub_tokens = _sig_tokens(f"{_clean_title(pub_title or '')} {pub_summary or ''}")
+                shared = cand_tokens & pub_tokens
+                union = cand_tokens | pub_tokens
+                jaccard = (len(shared) / len(union)) if union else 0.0
+
+                is_match = (
+                    title_ratio >= 0.45
+                    or len(shared) >= 3
+                    or (len(shared) >= 2 and jaccard >= 0.25)
+                )
+                if is_match:
+                    score = max(title_ratio, jaccard + 0.15 * len(shared))
+                    scored[item_id] = (
+                        score,
+                        {
+                            "id": item_id,
+                            "title": pub_title or "",
+                            "summary": _strip_html(pub_summary or "")[:240],
+                            "processed_at": pub_at or "",
+                            "match_reason": f"title_sim={title_ratio:.2f}, shared={sorted(shared)[:5]}",
+                        },
+                    )
+
+            has_fts = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='editorial_fts'"
+            ).fetchone()
+            if has_fts and cand_tokens:
+                top_q = sorted(cand_tokens, key=len, reverse=True)[:4]
+                fts_expr = " OR ".join(t for t in top_q if t.isalnum())
+                if fts_expr:
+                    fts_rows = conn.execute(
+                        """
+                        SELECT e.id, e.title, e.summary, e.processed_at
+                        FROM editorial_fts f
+                        JOIN editorial_items e ON e.id = f.item_id
+                        WHERE editorial_fts MATCH ?
+                          AND (e.telegram_published = 1 OR e.telegram_published_en = 1)
+                          AND e.processed_at >= datetime('now', ?)
+                        LIMIT 5
+                        """,
+                        (fts_expr, f"-{days} days"),
+                    ).fetchall()
+                    for item_id, pub_title, pub_summary, pub_at in fts_rows:
+                        if item_id in scored:
+                            continue
+                        pub_tokens = _sig_tokens(f"{_clean_title(pub_title or '')} {pub_summary or ''}")
+                        shared = cand_tokens & pub_tokens
+                        if len(shared) >= 2:
+                            scored[item_id] = (
+                                0.35 + 0.1 * len(shared),
+                                {
+                                    "id": item_id,
+                                    "title": pub_title or "",
+                                    "summary": _strip_html(pub_summary or "")[:240],
+                                    "processed_at": pub_at or "",
+                                    "match_reason": f"fts_shared={sorted(shared)[:5]}",
+                                },
+                            )
+    except Exception as exc:
+        print(f"WARN duplicate pre-screen failed: {exc}")
+        return []
+
+    ranked = sorted(scored.values(), key=lambda x: -x[0])
+    return [item for _, item in ranked[:3]]
+
+
+def _llm_judge_duplicate(
+    candidate_title: str,
+    candidate_text: str,
+    matches: list[dict],
+) -> tuple[str, str]:
+    """Ask publisher LLM (gpt-6-luna) whether candidate duplicates any suspicious match."""
+    matches_block = "\n".join(
+        f"{i}. [{m['processed_at']}] {m['title']}\n   Summary: {m['summary']}"
+        for i, m in enumerate(matches, 1)
+    )
+    prompt = (
+        "Ты строгий редактор. Не вызывай никакие инструменты и не открывай файлы.\n"
+        "Определи, является ли кандидат ДУБЛИКАТОМ уже вышедшего поста.\n"
+        "Правила:\n"
+        "- DUPLICATE: то же самое событие/статья/релиз с перефразированием или другими деталями без нового инфоповода.\n"
+        "- FOLLOWUP: заметное развитие темы (открыли веса/код после анонса, вышел следующий этап миссии, независимые бенчмарки).\n"
+        "- DISTINCT: другая статья, модель, миссия или исследование.\n\n"
+        f"КАНДИДАТ:\nЗаголовок: {_clean_title(candidate_title)}\n"
+        f"Текст: {candidate_text[:600]}\n\n"
+        f"УЖЕ ОПУБЛИКОВАННЫЕ ПОХОЖИЕ ПОСТЫ:\n{matches_block}\n\n"
+        'Ответь СТРОГО одним JSON-объектом: {"verdict": "DUPLICATE|FOLLOWUP|DISTINCT", "reason": "<кратко по-русски>"}'
+    )
+    try:
+        proc = subprocess.run(
+            [HERMES_BIN, "-p", "publisher", "chat", "--oneshot", "-Q", "-q", prompt],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        raw_out = (proc.stdout or "").strip()
+        if proc.returncode != 0:
+            return "ERROR", f"exit={proc.returncode}: {(proc.stderr or raw_out)[:200]}"
+        m = re.search(r"\{[^{}]*\}", raw_out, re.S)
+        if not m:
+            return "ERROR", f"no JSON in response: {raw_out[:200]}"
+        data = json.loads(m.group(0))
+        verdict = str(data.get("verdict", "")).strip().upper()
+        reason = str(data.get("reason", "")).strip()
+        if verdict not in ("DUPLICATE", "FOLLOWUP", "DISTINCT"):
+            return "ERROR", f"invalid verdict: {verdict!r}"
+        return verdict, reason
+    except Exception as exc:
+        return "ERROR", str(exc)
 
 
 def _load_valid_tg_ids(editorial_db: Path, lang: str) -> set[int]:
@@ -277,7 +464,7 @@ def main():
         if already_ru and (already_en or not post_en.is_file()):
             subprocess.run(
                 [
-                    "hermes",
+                    HERMES_BIN,
                     "kanban",
                     "complete",
                     task_id,
@@ -290,6 +477,38 @@ def main():
             if target_id:
                 return
             continue
+
+        if not already_ru:
+            post_ru_plain = _strip_html(post_ru.read_text(encoding="utf-8"))
+            matches = _find_suspicious_duplicates(cand["title"], post_ru_plain)
+            if matches:
+                print(
+                    f"SUSPICIOUS_DUPLICATES_FOUND: {task_id} "
+                    f"(count={len(matches)}, reasons={[m['match_reason'] for m in matches]})"
+                )
+                verdict, reason = _llm_judge_duplicate(cand["title"], post_ru_plain, matches)
+                if verdict == "DUPLICATE":
+                    subprocess.run(
+                        [
+                            HERMES_BIN,
+                            "kanban",
+                            "complete",
+                            task_id,
+                            "--summary",
+                            f"[DUPLICATE] {reason}",
+                        ],
+                        check=False,
+                    )
+                    print(f"SKIP_SEMANTIC_DUPLICATE: {task_id} ({reason})")
+                    if target_id:
+                        return
+                    continue
+                if verdict == "ERROR":
+                    print(f"WARN_DUPLICATE_JUDGE_ERROR: {task_id} ({reason}) — holding in queue")
+                    if target_id:
+                        return
+                    continue
+                print(f"JUDGE_APPROVED: {task_id} ({verdict}: {reason})")
 
         if image_ru and image_ru.is_file():
             print(f"IMAGE_ATTACHED: {task_id} -> {image_ru}")
@@ -316,12 +535,12 @@ def main():
         if ok_ru and ok_en:
             subprocess.run(
                 [
-                    "hermes",
+                    HERMES_BIN,
                     "kanban",
                     "complete",
                     task_id,
                     "--summary",
-                    "Опубликовано детерминированным publisher (RU + EN) после проверки дублей и ссылок.",
+                    "Опубликовано publisher (RU + EN) после проверки дублей и ссылок.",
                 ],
                 check=False,
             )

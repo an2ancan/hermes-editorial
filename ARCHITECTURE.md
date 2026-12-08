@@ -155,9 +155,11 @@ flowchart LR
 5. **`final-redactor`**:
    - Checks both HTML files exist, reviews RU/EN style, verifies channel-internal links (`t.me/ai_and_robots/...` only in RU, `t.me/sa2r_eng/...` only in EN), inspects `<TASK_ID>.png` (and `<TASK_ID>_en.png` if RU labels exist) via `vision`, and runs `lint_post.py --pair`.
    - Applies a 4-criteria QA score (`0–10`, pass threshold `>= 7.5`) recorded as `[QA: X.XX]`; returns to `post-writer` if `< 7.5` or approves into `queue` via `kanban_handoff.py --to queue`.
-6. **`publisher`** (cron `0 10-22 * * *`, `no_agent: true` → `run_publish_next.sh`, **0 LLM tokens**):
-   - Executes `publish_next_approved.py` directly without invoking an LLM agent.
-   - Picks the highest `[Score: X.XX]` ticket in `status='ready' AND assignee='queue'`, checks bilingual duplicates in `editorial.db` (`editorial_items` + `item_sources`), strips unverified or cross-language `t.me/` links (`_sanitize_internal_links`), publishes RU and EN posts + images via `publish_telegram.py`, sends a Reddit draft via `reddit_draft.py`, and marks the task `done`.
+6. **`publisher`** (cron `0 10-22 * * *`, `no_agent: true` → `run_publish_next.sh`, hybrid 0-token + on-demand `gpt-6-luna` judge):
+   - Executes `publish_next_approved.py` directly without spinning up a full agent loop (`0` LLM tokens on clean posts).
+   - Picks the highest `[Score: X.XX]` ticket in `status='ready' AND assignee='queue'`, checks exact URL duplicates (`editorial_items` + `item_sources`), and runs `_find_suspicious_duplicates()` against the last 14 days of published posts (title similarity, token overlap, `editorial_fts`).
+   - Only when suspicious matches exist, invokes `hermes -p publisher chat --oneshot` (`gpt-6-luna`, tool-free single JSON verdict: `DUPLICATE | FOLLOWUP | DISTINCT`); duplicates are closed without publishing.
+   - Strips unverified or cross-language `t.me/` links (`_sanitize_internal_links`), publishes RU and EN posts + images via `publish_telegram.py`, sends a Reddit draft via `reddit_draft.py`, and marks the task `done`.
 
 ---
 
@@ -172,7 +174,7 @@ All 10 profiles reside under `profiles/<name>/` (deployed to `/root/.hermes/prof
 | `fact-checker` | `openai-codex`: `gpt-6-luna` | — | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Fact-checks claims, verifies primary links & RU/EN duplicates |
 | `post-writer` | `openai-codex`: `gpt-6.2-sol` | — | `openai-codex:gpt-image-2` | `5120` MB | Writes RU & EN HTML posts (`lint_post.py`) |
 | `final-redactor` | `openai-codex`: `gpt-6.1-terra` | — | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Final RU/EN QA, visual check, approves into `queue` |
-| `publisher` | `openrouter`: `openrouter/free` | `openai-codex:gpt-6-luna` | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Publishes highest-score `queue` ticket to RU/EN Telegram |
+| `publisher` | `openai-codex`: `gpt-6-luna` | — | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Deterministic publisher + on-demand semantic duplicate judge |
 | `scout` | `openrouter`: `nvidia/nemotron-3-ultra-550b-a55b:free` | — | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Auxiliary source discovery |
 | `trend-analyst` | `openai-codex`: `gpt-6.2-sol` | — | `openrouter:qwen/qwen-image-3-pro` | `1024` MB | Analyzes 21-day `clusters.json` and writes bilingual `report.json` |
 | `trend-reviewer` | `openai-codex`: `gpt-6.2-sol` | — | `openrouter:qwen/qwen-image-3-pro` | `1024` MB | Evaluates `report.json` against `clusters.json` (`>= 7.5`) |
@@ -299,7 +301,7 @@ Managed by Hermes Agent's built-in Kanban subsystem and helper scripts:
 - **Hermes Cron Schedules**:
   - `default`: `daily-news-digest` (`0 21 * * *`) → admin Telegram digest.
   - `collector`: `editorial-collector` (`every 480m`, fallback when `editorial-watcher.service` is active).
-  - `publisher`: `editorial-trigger` (`0 10-22 * * *`, `no_agent: true`) → hourly deterministic RU+EN publish via `run_publish_next.sh` (0 LLM tokens).
+  - `publisher`: `editorial-trigger` (`0 10-22 * * *`, `no_agent: true`) → hourly deterministic RU+EN publish via `run_publish_next.sh` (with on-demand `gpt-6-luna` duplicate judge only on suspicious matches).
   - `trend-analyst`: `weekly-trends-digest` (`0 12 * * 6`) → weekly Trend Watch pipeline.
 
 ---

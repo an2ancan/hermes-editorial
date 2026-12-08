@@ -2,7 +2,7 @@ _config_version: 54
 agent:
   daybreak: false
   fast_auto_seconds: 60
-  max_turns: 20
+  max_turns: 8
   personalities: {}
   reasoning_effort: medium
   service_tier: ''
@@ -141,15 +141,10 @@ memory:
   user_char_limit: 1375
   user_profile_enabled: true
 model:
-  base_url: https://openrouter.ai/api/v1
-  default: openrouter/free
-  provider: openrouter
-  fallback_providers:
-    - provider: openai-codex
-      base_url: https://chatgpt.com/backend-api/codex
-      model: gpt-6-luna
-      api_mode: codex_responses
-  api_mode: chat_completions
+  base_url: https://chatgpt.com/backend-api/codex
+  default: gpt-6-luna
+  provider: openai-codex
+  api_mode: codex_responses
 platform_toolsets:
   cli:
     - file
