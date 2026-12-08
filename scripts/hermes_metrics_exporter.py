@@ -58,6 +58,8 @@ def collect_kanban_metrics(lines: list[str]) -> int:
     lines.append("# TYPE hermes_kanban_tasks gauge")
     lines.append("# HELP hermes_kanban_returns_total Cumulative return or rejection comments by profile.")
     lines.append("# TYPE hermes_kanban_returns_total counter")
+    lines.append("# HELP hermes_kanban_rejected_total Cumulative Kanban tasks rejected or closed as duplicate/stale.")
+    lines.append("# TYPE hermes_kanban_rejected_total counter")
     if not os.path.exists(KANBAN_DB):
         return errors
     try:
@@ -84,6 +86,29 @@ def collect_kanban_metrics(lines: list[str]) -> int:
         for author, count in ret_rows:
             lbl = format_labels({"author": author})
             lines.append(f"hermes_kanban_returns_total{lbl} {int(count)}")
+
+        rejected_cnt = conn.execute(
+            """
+            SELECT COUNT(DISTINCT t.id)
+            FROM tasks t
+            WHERE t.status = 'done'
+              AND (
+                  COALESCE(t.assignee, '') != 'queue'
+                  OR EXISTS (
+                      SELECT 1 FROM task_comments c
+                      WHERE c.task_id = t.id
+                        AND (
+                            c.body LIKE '%REJECT%'
+                            OR c.body LIKE '%DUPLICATE%'
+                            OR c.body LIKE '%STALE%'
+                            OR c.body LIKE '%Отклон%'
+                        )
+                  )
+                  OR COALESCE(t.result, '') LIKE '%[DUPLICATE]%'
+              )
+            """
+        ).fetchone()[0]
+        lines.append(f"hermes_kanban_rejected_total {int(rejected_cnt)}")
         conn.close()
     except Exception as exc:
         errors += 1
