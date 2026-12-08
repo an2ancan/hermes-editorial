@@ -581,6 +581,41 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
+      "description": "Tracks editorial-watcher candidate_inbox queue depth over time grouped by status (pending, dispatched, consumed, expired).",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 31
+      },
+      "id": 24,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (status) (hermes_inbox_candidates)",
+          "legendFormat": "{{status}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Watcher Inbox Queue Over Time",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "description": "Tracks ready publish queue size (ready/queue), total active pipeline tickets (status!=done), and rejected/returned tickets per interval ($__rate_interval) over the selected time range.",
       "fieldConfig": {
         "defaults": {
@@ -590,11 +625,11 @@
       },
       "gridPos": {
         "h": 7,
-        "w": 24,
-        "x": 0,
+        "w": 12,
+        "x": 12,
         "y": 31
       },
-      "id": 24,
+      "id": 25,
       "options": {
         "legend": {
           "displayMode": "list",
@@ -623,7 +658,7 @@
           "refId": "D"
         }
       ],
-      "title": "Queue Depth vs Rejected Tickets Over Time",
+      "title": "Publish Queue vs Rejected Tickets Over Time",
       "type": "timeseries"
     },
     {
@@ -1243,5 +1278,5 @@
   "timezone": "browser",
   "title": "Hermes Editorial — Operations & Tokens",
   "uid": "hermes-editorial-overview",
-  "version": 6
+  "version": 7
 }
