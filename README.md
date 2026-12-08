@@ -17,6 +17,7 @@ It automates source harvesting, freshness & duplicate filtering, fact-checking, 
 - `kanban/` — Editorial Kanban board definition (`board.json`).
 - `infra/` — Local SearXNG (`docker-compose.yml` + `settings.yml`), `systemd` unit (`hermes-dashboard.service`), and pinned Python requirements (`requirements-trends.txt`) for `/opt/hermes/.venv-trends`.
 - `setup.sh` — Idempotent bootstrap script for Ubuntu hosts.
+- `deploy.sh` — Safe, idempotent VPS deployment script (`--dry-run`, `--restart-dashboard`) used by CD.
 
 ## Prerequisites
 
@@ -58,3 +59,30 @@ It automates source harvesting, freshness & duplicate filtering, fact-checking, 
 ## Security & Secrets
 
 All API keys, bot tokens, `auth.json` OAuth credentials, runtime SQLite databases (`*.db`), and personal Telegram chat IDs are excluded via `.gitignore` and replaced with placeholders in templates.
+
+## CI/CD
+
+GitHub Actions automates validation and deployment via [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml):
+
+- **CI (`ci.yml`)**: Runs on pull requests to `main`, non-`main` branch pushes, and as a pre-deploy gate. It verifies:
+  - No symlinks or forbidden runtime/secret files (`.env`, `auth.json`, `*.db`) are tracked in Git.
+  - Shell syntax (`bash -n`) and Python syntax (`python3 -m py_compile`).
+  - All JSON and YAML files parse cleanly.
+  - SQLite schema (`data/schema.sql`) and seed (`data/seed_sources.sql`) initialize cleanly in memory.
+  - Secret and hygiene scan passes with no leaked keys, tokens, or personal chat IDs.
+- **CD (`deploy.yml` + `deploy.sh`)**: Runs automatically on pushes to `main` (after `ci` passes) and manually via `workflow_dispatch` (with optional `dry_run` and `restart_dashboard` inputs). It syncs repository files to `/opt/hermes/.deploy-staging` over SSH and executes `deploy.sh`, which:
+  - Updates `scripts/`, `data/tools/`, `data/sources.md`, shared `skills/`, `profiles/` (`SOUL.md`, `profile.yaml`, `config.yaml`, custom skills/scripts, and symlinks), `config/hermes-config.yaml`, and `kanban/board.json`.
+  - Applies change-aware infrastructure updates for `.venv-trends` (`requirements-trends.txt`), SearXNG (`docker compose up -d`), and `hermes-dashboard.service`.
+  - Intentionally **preserves** live `.env`, `telegram.env`, `auth.json`, runtime databases (`editorial.db`, `kanban.db`, `state.db`), `memories/`, `sessions/`, bundled skills, and live `cron/jobs.json` files.
+  - Runs post-deploy smoke checks (`py_compile`, `editorial.db` query, `systemd` active check, SearXNG HTTP health).
+
+### Required GitHub Repository Secrets
+
+Configure these in **GitHub → Settings → Secrets and variables → Actions**:
+
+| Secret | Value |
+|---|---|
+| `VPS_HOST` | Target VPS IP or hostname (`37.27.202.238`) |
+| `VPS_USER` | SSH user (`root`) |
+| `VPS_SSH_KEY` | Private SSH deploy key authorized on the VPS |
+| `VPS_SSH_KNOWN_HOSTS` | `ssh-keyscan -t ed25519 <VPS_HOST>` output |

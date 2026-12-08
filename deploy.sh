@@ -1,0 +1,229 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DRY_RUN=false
+RESTART_DASHBOARD=false
+
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run)
+      DRY_RUN=true
+      ;;
+    --restart-dashboard)
+      RESTART_DASHBOARD=true
+      ;;
+    *)
+      echo "Unknown argument: $arg" >&2
+      echo "Usage: $0 [--dry-run] [--restart-dashboard]" >&2
+      exit 2
+      ;;
+  esac
+done
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HERMES_HOME="${HERMES_HOME:-/root/.hermes}"
+OPT_HERMES="${OPT_HERMES:-/opt/hermes}"
+SEARXNG_DIR="${SEARXNG_DIR:-/opt/searxng}"
+
+RSYNC_OPTS=(-a --exclude='__pycache__' --exclude='*.pyc')
+if $DRY_RUN; then
+  RSYNC_OPTS+=(--dry-run --itemize-changes)
+  echo "=== Hermes Editorial Deploy (DRY RUN) ==="
+else
+  echo "=== Hermes Editorial Deploy ==="
+fi
+
+run_cmd() {
+  if $DRY_RUN; then
+    echo "[dry-run] $*"
+  else
+    "$@"
+  fi
+}
+
+# 1. Scripts & data tools (never --delete; preserve runtime data & DBs)
+echo "[1/6] Syncing scripts and data tools..."
+run_cmd mkdir -p "$OPT_HERMES/scripts" "$OPT_HERMES/data"
+rsync "${RSYNC_OPTS[@]}" "$REPO_DIR/scripts/" "$OPT_HERMES/scripts/"
+if $DRY_RUN; then
+  echo "[dry-run] chmod +x on synced scripts in $OPT_HERMES/scripts/"
+else
+  for f in "$REPO_DIR/scripts/"*.py "$REPO_DIR/scripts/"*.sh; do
+    [ -e "$f" ] || continue
+    chmod +x "$OPT_HERMES/scripts/$(basename "$f")"
+  done
+fi
+
+rsync "${RSYNC_OPTS[@]}" "$REPO_DIR/data/tools/" "$OPT_HERMES/data/"
+if [ ! -e "$OPT_HERMES/data/sources.md" ] || ! cmp -s "$REPO_DIR/data/sources.md" "$OPT_HERMES/data/sources.md"; then
+  run_cmd cp "$REPO_DIR/data/sources.md" "$OPT_HERMES/data/sources.md"
+fi
+
+# 2. Shared editorial skills
+echo "[2/6] Syncing shared editorial skills..."
+run_cmd mkdir -p "$HERMES_HOME/skills/editorial"
+rsync "${RSYNC_OPTS[@]}" --delete "$REPO_DIR/skills/editorial/" "$HERMES_HOME/skills/editorial/"
+if [ ! -e "$HERMES_HOME/skills/telegram-news-author.md" ] || ! cmp -s "$REPO_DIR/skills/telegram-news-author.md" "$HERMES_HOME/skills/telegram-news-author.md"; then
+  run_cmd cp "$REPO_DIR/skills/telegram-news-author.md" "$HERMES_HOME/skills/telegram-news-author.md"
+fi
+
+# 3. Profiles (never touch cron/jobs.json, .env, auth.json, memories/, sessions/, or bundled skills)
+echo "[3/6] Syncing profiles..."
+for prof_dir in "$REPO_DIR/profiles/"*; do
+  [ -d "$prof_dir" ] || continue
+  prof="$(basename "$prof_dir")"
+  target_prof="$HERMES_HOME/profiles/$prof"
+  run_cmd mkdir -p "$target_prof"
+
+  for fname in SOUL.md profile.yaml config.yaml; do
+    if [ -f "$prof_dir/$fname" ]; then
+      if [ ! -e "$target_prof/$fname" ] || ! cmp -s "$prof_dir/$fname" "$target_prof/$fname"; then
+        run_cmd cp "$prof_dir/$fname" "$target_prof/$fname"
+      fi
+    fi
+  done
+
+  if [ -d "$prof_dir/scripts" ] && [ ! -L "$prof_dir/scripts" ]; then
+    run_cmd mkdir -p "$target_prof/scripts"
+    rsync "${RSYNC_OPTS[@]}" "$prof_dir/scripts/" "$target_prof/scripts/"
+    if $DRY_RUN; then
+      echo "[dry-run] chmod +x on files in $target_prof/scripts/"
+    else
+      find "$target_prof/scripts" -maxdepth 1 -type f -exec chmod +x {} +
+    fi
+  fi
+
+  if [ -d "$prof_dir/skills" ]; then
+    run_cmd mkdir -p "$target_prof/skills"
+    for sk_dir in "$prof_dir/skills/"*/; do
+      [ -d "$sk_dir" ] || continue
+      sk="$(basename "$sk_dir")"
+      run_cmd mkdir -p "$target_prof/skills/$sk"
+      rsync "${RSYNC_OPTS[@]}" --delete "$sk_dir" "$target_prof/skills/$sk/"
+    done
+  fi
+done
+
+for prof in collector fact-checker final-redactor info-summarizer post-writer; do
+  target_prof="$HERMES_HOME/profiles/$prof"
+  run_cmd mkdir -p "$target_prof/skills"
+  run_cmd ln -sfn "$OPT_HERMES/data" "$target_prof/editorial_data"
+  run_cmd ln -sfn "$OPT_HERMES/scripts" "$target_prof/scripts"
+  run_cmd ln -sfn "$HERMES_HOME/skills/editorial" "$target_prof/skills/editorial"
+  if [ ! -e "$target_prof/skills/telegram-news-author.md" ] || ! cmp -s "$REPO_DIR/skills/telegram-news-author.md" "$target_prof/skills/telegram-news-author.md"; then
+    run_cmd cp "$REPO_DIR/skills/telegram-news-author.md" "$target_prof/skills/telegram-news-author.md"
+  fi
+done
+
+# 4. Root config & kanban board
+echo "[4/6] Syncing root config and kanban board..."
+ROOT_CONFIG_CHANGED=false
+if [ ! -e "$HERMES_HOME/config.yaml" ] || ! cmp -s "$REPO_DIR/config/hermes-config.yaml" "$HERMES_HOME/config.yaml"; then
+  ROOT_CONFIG_CHANGED=true
+  run_cmd cp "$REPO_DIR/config/hermes-config.yaml" "$HERMES_HOME/config.yaml"
+fi
+
+run_cmd mkdir -p "$HERMES_HOME/kanban/boards/editorial"
+if [ ! -e "$HERMES_HOME/kanban/boards/editorial/board.json" ] || ! cmp -s "$REPO_DIR/kanban/board.json" "$HERMES_HOME/kanban/boards/editorial/board.json"; then
+  run_cmd cp "$REPO_DIR/kanban/board.json" "$HERMES_HOME/kanban/boards/editorial/board.json"
+fi
+run_cmd ln -sfn "$OPT_HERMES/data" "$HERMES_HOME/editorial_data"
+run_cmd ln -sfn "$OPT_HERMES/scripts" "$HERMES_HOME/scripts"
+
+# 5. Change-aware infrastructure updates
+echo "[5/6] Checking infrastructure (venv, SearXNG, systemd)..."
+REQ_HASH="$(sha256sum "$REPO_DIR/infra/requirements-trends.txt" | awk '{print $1}')"
+STAMP_FILE="$OPT_HERMES/.venv-trends/.requirements.sha256"
+CURRENT_HASH=""
+if [ -f "$STAMP_FILE" ]; then
+  CURRENT_HASH="$(cat "$STAMP_FILE")"
+fi
+
+if [ "$REQ_HASH" != "$CURRENT_HASH" ]; then
+  if $DRY_RUN; then
+    echo "[dry-run] Would update Python packages in $OPT_HERMES/.venv-trends (hash changed: ${CURRENT_HASH:-none} -> $REQ_HASH)"
+  else
+    if [ ! -d "$OPT_HERMES/.venv-trends" ]; then
+      python3 -m venv "$OPT_HERMES/.venv-trends"
+    fi
+    "$OPT_HERMES/.venv-trends/bin/pip" install -r "$REPO_DIR/infra/requirements-trends.txt" -q
+    printf '%s\n' "$REQ_HASH" > "$STAMP_FILE"
+  fi
+else
+  echo "  -> .venv-trends requirements unchanged ($REQ_HASH)"
+fi
+
+SEARXNG_CHANGED=false
+if [ ! -e "$SEARXNG_DIR/docker-compose.yml" ] || ! cmp -s "$REPO_DIR/infra/searxng/docker-compose.yml" "$SEARXNG_DIR/docker-compose.yml"; then
+  SEARXNG_CHANGED=true
+fi
+if [ ! -e "$SEARXNG_DIR/config/settings.yml" ] || ! cmp -s "$REPO_DIR/infra/searxng/config/settings.yml" "$SEARXNG_DIR/config/settings.yml"; then
+  SEARXNG_CHANGED=true
+fi
+if $SEARXNG_CHANGED; then
+  run_cmd mkdir -p "$SEARXNG_DIR/config"
+  run_cmd cp "$REPO_DIR/infra/searxng/docker-compose.yml" "$SEARXNG_DIR/docker-compose.yml"
+  run_cmd cp "$REPO_DIR/infra/searxng/config/settings.yml" "$SEARXNG_DIR/config/settings.yml"
+  if command -v docker >/dev/null 2>&1; then
+    run_cmd docker compose -f "$SEARXNG_DIR/docker-compose.yml" up -d
+  else
+    echo "  -> Warning: docker not found; skipped searxng compose up"
+  fi
+else
+  echo "  -> SearXNG config unchanged"
+fi
+
+UNIT_CHANGED=false
+UNIT_DEST="/etc/systemd/system/hermes-dashboard.service"
+if [ -d /etc/systemd/system ]; then
+  if [ ! -e "$UNIT_DEST" ] || ! cmp -s "$REPO_DIR/infra/systemd/hermes-dashboard.service" "$UNIT_DEST"; then
+    UNIT_CHANGED=true
+    run_cmd cp "$REPO_DIR/infra/systemd/hermes-dashboard.service" "$UNIT_DEST"
+    run_cmd systemctl daemon-reload
+  fi
+
+  if $UNIT_CHANGED || $ROOT_CONFIG_CHANGED || $RESTART_DASHBOARD; then
+    run_cmd systemctl restart hermes-dashboard
+  else
+    echo "  -> hermes-dashboard restart not needed"
+  fi
+fi
+
+# 6. Post-deploy smoke checks
+echo "[6/6] Running smoke checks..."
+if $DRY_RUN; then
+  echo "[dry-run] Skipping py_compile on remote target files (not written in dry-run)"
+else
+  DEPLOYED_PY=()
+  for f in "$REPO_DIR/scripts/"*.py; do
+    [ -e "$f" ] || continue
+    DEPLOYED_PY+=("$OPT_HERMES/scripts/$(basename "$f")")
+  done
+  if [ "${#DEPLOYED_PY[@]}" -gt 0 ]; then
+    python3 -m py_compile "${DEPLOYED_PY[@]}"
+  fi
+  echo "  -> Deployed Python scripts compiled OK (${#DEPLOYED_PY[@]} files)"
+fi
+
+if [ -f "$OPT_HERMES/data/editorial.db" ]; then
+  python3 - "$OPT_HERMES/data/editorial.db" << "EOF"
+import sqlite3, sys
+conn = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+count = conn.execute("SELECT count(*) FROM editorial_sources").fetchone()[0]
+print(f"  -> editorial.db OK (editorial_sources={count})")
+EOF
+else
+  echo "  -> Warning: $OPT_HERMES/data/editorial.db not found"
+fi
+
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl is-active --quiet hermes-dashboard
+  echo "  -> hermes-dashboard.service is active"
+fi
+
+if command -v curl >/dev/null 2>&1; then
+  curl -fsS -o /dev/null http://127.0.0.1:8888/
+  echo "  -> SearXNG HTTP health OK (127.0.0.1:8888)"
+fi
+
+echo "=== Deploy complete ==="
