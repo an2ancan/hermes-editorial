@@ -34,6 +34,11 @@ METRIC_RE = re.compile(
     r"(?<![a-zA-Z0-9_])\d+(?:[.,]\d+)?\s*(?:%|×|x\b)", re.IGNORECASE
 )
 
+STANDALONE_NUMBER_RE = re.compile(
+    r"(?<![a-zA-Zа-яА-Я0-9_.\-/])\d+(?:[.,]\d+)?"
+)
+YEAR_RE = re.compile(r"^(?:19|20)\d{2}$")
+
 
 class TgHTMLValidator(HTMLParser):
     def __init__(self):
@@ -79,7 +84,18 @@ def extract_metrics(visible_text: str) -> set[str]:
     return out
 
 
-def validate_single(html_path: Path, max_chars: int) -> tuple[list[str], str, int, int]:
+def count_standalone_numbers(visible_text: str) -> list[str]:
+    nums = []
+    for tok in STANDALONE_NUMBER_RE.findall(visible_text):
+        if YEAR_RE.match(tok):
+            continue
+        nums.append(tok)
+    return nums
+
+
+def validate_single(
+    html_path: Path, max_chars: int, max_numbers: int = 6
+) -> tuple[list[str], str, int, int]:
     if not html_path.exists():
         return [f"Файл не найден: {html_path}"], "", 0, 0
 
@@ -104,6 +120,14 @@ def validate_single(html_path: Path, max_chars: int) -> tuple[list[str], str, in
         v.errors.append(
             f"Обнаружены посторонние символы алфавита ({html_path.name}): {sample}"
         )
+
+    if max_numbers > 0:
+        nums = count_standalone_numbers(visible_text)
+        if len(nums) > max_numbers:
+            v.errors.append(
+                f"Перегруз цифрами ({html_path.name}): найдено {len(nums)} > {max_numbers} "
+                f"({', '.join(nums[:8])}). Оставь 3–4 опорных числа, остальное переведи в слова."
+            )
 
     return v.errors, visible_text, visible_len, raw_len
 
@@ -130,16 +154,26 @@ def main():
     parser.add_argument(
         "--pair", default=None, help="Optional paired translation HTML path for metric cross-check"
     )
+    parser.add_argument(
+        "--max-numbers",
+        type=int,
+        default=6,
+        help="Max standalone numbers allowed in visible text (0 = disable)",
+    )
     args = parser.parse_args()
 
     max_chars = resolve_max_chars(args.max_chars)
     primary_path = Path(args.html_path)
-    errors, visible_primary, vlen, rlen = validate_single(primary_path, max_chars)
+    errors, visible_primary, vlen, rlen = validate_single(
+        primary_path, max_chars, max_numbers=args.max_numbers
+    )
     print(f"VISIBLE_CHARS: {vlen} / {max_chars} | RAW_HTML_CHARS: {rlen}")
 
     if args.pair:
         pair_path = Path(args.pair)
-        pair_errors, visible_pair, pvlen, prlen = validate_single(pair_path, max_chars)
+        pair_errors, visible_pair, pvlen, prlen = validate_single(
+            pair_path, max_chars, max_numbers=args.max_numbers
+        )
         print(f"PAIR_VISIBLE_CHARS ({pair_path.name}): {pvlen} / {max_chars} | RAW_HTML_CHARS: {prlen}")
         errors.extend(pair_errors)
 
