@@ -155,13 +155,9 @@ flowchart LR
 5. **`final-redactor`**:
    - Checks both HTML files exist, reviews RU/EN style, verifies channel-internal links (`t.me/ai_and_robots/...` only in RU, `t.me/sa2r_eng/...` only in EN), inspects `<TASK_ID>.png` (and `<TASK_ID>_en.png` if RU labels exist) via `vision`, and runs `lint_post.py --pair`.
    - Applies a 4-criteria QA score (`0–10`, pass threshold `>= 7.5`) recorded as `[QA: X.XX]`; returns to `post-writer` if `< 7.5` or approves into `queue` via `kanban_handoff.py --to queue`.
-6. **`publisher`** (cron `0 10-22 * * *`):
-   - Checks `status='ready' AND assignee='queue'`, selects highest `[Score: X.XX]`.
-   - Re-checks duplicates in `editorial.db` and strips unverified or cross-language `t.me/` links.
-   - Executes `publish_next_approved.py <TASK_ID>`:
-     - Publishes RU (`publish_telegram.py --lang ru`) and EN (`publish_telegram.py --lang en`) posts + images to Telegram, persisting `score_total`, `editorial_items`, and `item_sources` in `editorial.db`.
-     - Generates an English Reddit draft via `reddit_draft.py` (sent to `TELEGRAM_ADMIN_CHAT_ID`) for EN posts meeting `REDDIT_MIN_SCORE` (currently `0.0`, i.e. all EN posts).
-     - Marks the Kanban task `status='done'`.
+6. **`publisher`** (cron `0 10-22 * * *`, `no_agent: true` → `run_publish_next.sh`, **0 LLM tokens**):
+   - Executes `publish_next_approved.py` directly without invoking an LLM agent.
+   - Picks the highest `[Score: X.XX]` ticket in `status='ready' AND assignee='queue'`, checks bilingual duplicates in `editorial.db` (`editorial_items` + `item_sources`), strips unverified or cross-language `t.me/` links (`_sanitize_internal_links`), publishes RU and EN posts + images via `publish_telegram.py`, sends a Reddit draft via `reddit_draft.py`, and marks the task `done`.
 
 ---
 
@@ -298,10 +294,11 @@ Managed by Hermes Agent's built-in Kanban subsystem and helper scripts:
     - `node-exporter` (`127.0.0.1:9100`, `mem_limit: 32m`): host CPU, RAM, Swap, and `/` SSD filesystem metrics.
     - `prometheus` (`127.0.0.1:9090`, `mem_limit: 192m`, 30d TSDB retention, 30s scrape): scrapes `node` (`:9100`) and `hermes_editorial` (`:9108`).
     - `grafana` (`127.0.0.1:3000`, `mem_limit: 192m`): pre-provisioned Prometheus datasource (`uid: prometheus`) and dashboard `Hermes Editorial — Operations & Tokens` (`hermes-editorial.json`). Access via `ssh -L 3000:127.0.0.1:3000 hermes-vps`.
+- **Turn-loop guards**: Worker profiles cap `agent.max_turns` (`20–40` depending on role, instead of `150`) to prevent runaway token burn.
 - **Hermes Cron Schedules**:
   - `default`: `daily-news-digest` (`0 21 * * *`) → admin Telegram digest.
   - `collector`: `editorial-collector` (`every 480m`, fallback when `editorial-watcher.service` is active).
-  - `publisher`: `editorial-trigger` (`0 10-22 * * *`) → hourly RU+EN publish from `queue`.
+  - `publisher`: `editorial-trigger` (`0 10-22 * * *`, `no_agent: true`) → hourly deterministic RU+EN publish via `run_publish_next.sh` (0 LLM tokens).
   - `trend-analyst`: `weekly-trends-digest` (`0 12 * * 6`) → weekly Trend Watch pipeline.
 
 ---

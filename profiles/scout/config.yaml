@@ -2,7 +2,7 @@ _config_version: 54
 agent:
   daybreak: false
   fast_auto_seconds: 60
-  max_turns: 150
+  max_turns: 30
   personalities: {}
   reasoning_effort: low
   service_tier: ''

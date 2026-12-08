@@ -73,7 +73,7 @@ The repository includes a pre-provisioned monitoring stack (`infra/monitoring/` 
 |---|---|---|---|
 | `default` (root) | `daily-news-digest` | `0 21 * * *` (Europe/Berlin) | Daily Germany/Russia/World digest to admin Telegram |
 | `collector` | `editorial-collector` | Every `480m` (optional fallback) | Legacy/fallback source scan (`prepare_candidates.py`) |
-| `publisher` | `editorial-trigger` | Hourly `10:00–22:00` | Publishes next approved RU/EN post from Kanban |
+| `publisher` | `editorial-trigger` | Hourly `10:00–22:00` (`no_agent: true`) | Publishes next approved RU/EN post deterministically via `run_publish_next.sh` (0 LLM tokens) |
 | `trend-analyst` | `weekly-trends-digest` | `0 12 * * 6` (Sat 12:00) | Runs 21-day Trend Watch (`ai` → `space` → `robotics`) |
 
 ## Security & Secrets

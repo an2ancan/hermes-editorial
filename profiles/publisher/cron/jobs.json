@@ -54,8 +54,8 @@
         "kind": "on_time"
       },
       "profile": "publisher",
-      "script": null,
-      "no_agent": false
+      "script": "run_publish_next.sh",
+      "no_agent": true
     }
   ],
   "updated_at": "2026-12-08T15:02:07.724213+03:00"
