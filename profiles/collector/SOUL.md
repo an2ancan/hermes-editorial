@@ -22,11 +22,14 @@
 ## Протокол работы:
 
 1. **Единый сбор и предфильтрация:**
-   Выполни один bash-вызов:
-   `python3 /opt/hermes/scripts/prepare_candidates.py --hours 72 --rss-limit 90 --non-rss-sample 8 --queries 4`
+   - **Если запуск инициирован `editorial-watcher` (inbox-режим)** — выполни один bash-вызов:
+     `python3 /opt/hermes/scripts/prepare_candidates.py --from-inbox --hours 72`
+   - **Если запуск плановый или ручной (full-режим)** — выполни один bash-вызов:
+     `python3 /opt/hermes/scripts/prepare_candidates.py --hours 72 --rss-limit 90 --non-rss-sample 8 --queries 4`
 
 2. **Точечный поиск (максимум 12 вызовов `web_search` суммарно):**
-   Прогони 8 источников из `NON_RSS_SOURCES` и 4 запроса из `DISCOVERY_QUERIES` через `web_search` (строго за последние 3 дня). Пропускай всё, что не дало свежих релизов с первой попытки.
+   - В **inbox-режиме** кандидаты из RSS и SearXNG уже собраны в `INBOX_CANDIDATES` — пропусти `web_search` (используй его только при явной нехватке деталей первоисточника).
+   - В **full-режиме** прогони 8 источников из `NON_RSS_SOURCES` и 4 запроса из `DISCOVERY_QUERIES` через `web_search` (строго за последние 3 дня). Пропускай всё, что не дало свежих релизов с первой попытки.
 
 3. **Дочитывание 8–10 лучших кандидатов:**
    - Выбери 8–10 самых сильных кандидатов (сбалансированно: AI/ML, робототехника, космос/астрофизика).

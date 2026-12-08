@@ -10,14 +10,15 @@ Hermes Editorial is a multi-agent publishing system built on **Hermes Agent** (`
 ## 1. News Pipeline (Kanban Board: `editorial`)
 
 ```
-[collector] ──▶ [info-summarizer] ──▶ [fact-checker] ──▶ [post-writer] ──▶ [final-redactor] ──▶ [publisher]
-  (cron 8h)         (ready)            (dossier)          (RU+EN HTML)         (QA/lint)        (cron 10-22h)
+[editorial-watcher] ──(event)──▶ [collector] ──▶ [info-summarizer] ──▶ [fact-checker] ──▶ [post-writer] ──▶ [final-redactor] ──▶ [publisher]
+ (15m RSS / 60m SearXNG)          (inbox)            (ready)            (dossier)          (RU+EN HTML)         (QA/lint)        (cron 10-22h)
 ```
 
+- **Background Watcher (`editorial-watcher.service`)**: Runs `scripts/editorial_watcher.py` continuously (0 LLM tokens), polling RSS/Atom (`ETag`/`If-Modified-Since` + error backoff) and non-RSS/search sources via local SearXNG (`127.0.0.1:8888`). Deduplicated items land in `candidate_inbox` (`tier`: `breaking` vs `normal`), and `collector` is triggered via `hermes -p collector chat --oneshot` with a 10-minute debounce for breaking items, batching/max-wait for normal items, and Kanban `queue` backpressure (`>= 6` ready items).
 - **Kanban state**: Managed in `/root/.hermes/kanban/boards/editorial/kanban.db` with `board.json` (`default_workdir: /opt/hermes`).
 - **Handoff mechanism**: Agents do **not** call `kanban_complete` prematurely; transitions between stages use `/opt/hermes/scripts/kanban_handoff.py` (which updates assignee/status and records structured handoff comments) or `/opt/hermes/scripts/kanban_reject.py` for rejections.
 - **Profiles & Roles**:
-  - `collector`: Runs `prepare_candidates.py` (deduplicating against `editorial.db` and `kanban.db`, enforcing a 72-hour freshness window) and creates tickets via `create_ticket.py`.
+  - `collector`: Runs `prepare_candidates.py --from-inbox` (or full poll in fallback/manual runs), deduplicating against `editorial.db` and `kanban.db` with a 72-hour freshness window, and creates tickets via `create_ticket.py`.
   - `info-summarizer`: Fetches full source text/images (`fetch_source.py`) and summarizes technical essence.
   - `fact-checker`: Verifies claims against primary sources, checks bilingual duplicates (`editorial.db` `telegram_published` & `telegram_published_en`), and preserves exact English model/benchmark names.
   - `post-writer`: Produces `<TASK_ID>.html` (RU for `@ai_and_robots`) and `<TASK_ID>_en.html` (EN for `@sa2r_eng`), validated by `lint_post.py`.
@@ -41,10 +42,11 @@ Orchestrated by `/opt/hermes/scripts/run_trend_pipeline.sh` → `trend_pipeline.
 - `editorial_sources`: Curated source registry (80+ sources across `ai_us`, `ai_cn`, `ai_eu`, `ai_ru`, `robotics_us`, `robotics_eu`, `robotics_cn`, `space`, `benchmarks`, `digests`, `aggregator`, etc.).
 - `trend_cycle_state` & `trend_issues`: Weekly Trend Watch rotation state and issue archive.
 - `collector_rr_state`: Round-robin cursor offsets for source harvesting.
+- `candidate_inbox`, `source_poll_state`, `watcher_state`: Event-driven background watcher inbox, HTTP `ETag`/`Last-Modified` + error backoff state, and trigger timestamps.
 
 ## 4. Runtime & Sandbox Topology
 
 - **Terminal Backend**: `docker` (`nousresearch/hermes-sandbox:desktop`), mounting `/opt/hermes`, `/root/.hermes`, `/root/.local/bin/hermes`, and `/root/.local/share/uv`.
 - **Web Search**: Local SearXNG container (`infra/searxng/`) bound to `127.0.0.1:8888` with `json` format enabled (`brave`, `arxiv`, `github`, `semantic scholar`).
 - **Models**: Configured per profile in `profiles/<name>/config.yaml` (primarily OpenRouter `nvidia/nemotron-3-ultra-550b-a55b:free` with `openai-codex` fallbacks, plus `qwen/qwen-image-3-pro` / `gpt-image-2` for image generation).
-- **Systemd**: `hermes-dashboard.service` runs `/root/.local/bin/hermes dashboard` on boot.
+- **Systemd**: `hermes-dashboard.service` runs `/root/.local/bin/hermes dashboard` and `editorial-watcher.service` runs `/usr/bin/python3 /opt/hermes/scripts/editorial_watcher.py` on boot.

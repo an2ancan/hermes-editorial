@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import os
 import re
 import sqlite3
 import sys
@@ -11,8 +12,8 @@ from urllib.parse import urlparse, urlunparse
 from urllib.request import Request, urlopen
 import xml.etree.ElementTree as ET
 
-EDITORIAL_DB = "/opt/hermes/data/editorial.db"
-KANBAN_DB = "/root/.hermes/kanban/boards/editorial/kanban.db"
+EDITORIAL_DB = os.environ.get("EDITORIAL_DB_PATH", "/opt/hermes/data/editorial.db")
+KANBAN_DB = os.environ.get("KANBAN_DB_PATH", "/root/.hermes/kanban/boards/editorial/kanban.db")
 
 STOP_PATTERNS = re.compile(
     r"\b(webinar|hiring|careers|job opening|podcast|newsletter|weekly roundup|"
@@ -226,15 +227,115 @@ def fetch_feed(src, cutoff, known_urls):
         return name, [], str(e)
 
 
+def build_discovery_queries() -> list[str]:
+    year = datetime.now().year
+    return [
+        f'"open weights" OR "technical report" LLM OR VLM benchmark {year}',
+        f'"vision-language-action" OR "humanoid robot" sim-to-real github {year}',
+        f'"JWST" OR "astrophysics" OR "orbital launch" discovery {year}',
+        f'"reinforcement learning" OR "combinatorial optimization" solver benchmark {year}',
+        f'site:habr.com (LLM OR VLA OR робототехника OR астрофизика) {year}',
+        f'site:nplus1.ru (искусственный интеллект OR робот OR космос) {year}',
+    ]
+
+
+def run_from_inbox(args, known_urls: set, known_titles: list[str]) -> None:
+    conn = sqlite3.connect(EDITORIAL_DB, timeout=30.0)
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS candidate_inbox (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            norm_url TEXT NOT NULL UNIQUE,
+            url TEXT NOT NULL,
+            title TEXT NOT NULL,
+            norm_title TEXT NOT NULL,
+            source_name TEXT NOT NULL,
+            category TEXT NOT NULL,
+            summary TEXT DEFAULT '',
+            published_at TEXT,
+            tier TEXT NOT NULL DEFAULT 'normal',
+            status TEXT NOT NULL DEFAULT 'pending',
+            discovered_at TEXT NOT NULL DEFAULT (datetime('now')),
+            dispatched_at TEXT
+        )
+        """
+    )
+    rows = conn.execute(
+        """
+        SELECT url, norm_url, title, norm_title, source_name, category, summary, published_at, tier
+        FROM candidate_inbox
+        WHERE status IN ('dispatched', 'pending')
+          AND discovered_at >= datetime('now', ?)
+        ORDER BY
+            CASE WHEN status = 'dispatched' THEN 0 ELSE 1 END,
+            CASE WHEN tier = 'breaking' THEN 0 ELSE 1 END,
+            discovered_at DESC
+        LIMIT ?
+        """,
+        (f"-{args.hours} hours", args.inbox_limit * 2),
+    ).fetchall()
+    conn.close()
+
+    selected = []
+    seen_batch_urls = set()
+    seen_batch_titles = list(known_titles)
+    for url, nu, title, nt, source_name, category, summary, pub, tier in rows:
+        if nu in known_urls or nu in seen_batch_urls:
+            continue
+        if STOP_PATTERNS.search(title) or STOP_PATTERNS.search(summary or ""):
+            continue
+        if is_similar_title(nt, seen_batch_titles):
+            continue
+        seen_batch_urls.add(nu)
+        seen_batch_titles.append(nt)
+        selected.append({
+            "tier": tier or "normal",
+            "cat": category,
+            "source": source_name,
+            "pub": pub or "no-date",
+            "title": title,
+            "url": url,
+            "desc": (summary or "")[:180],
+        })
+        if len(selected) >= args.inbox_limit:
+            break
+
+    print(
+        f"STATS: mode=inbox raw_inbox={len(rows)} deduped_inbox={len(selected)} queries={args.queries}"
+    )
+    print("=== INBOX_CANDIDATES ===")
+    for i, it in enumerate(selected, 1):
+        print(
+            f"{i}. [{it['tier'].upper()} | {it['cat']} | {it['source']} | {it['pub']}] {it['title']}\n"
+            f"   URL: {it['url']}\n   {it['desc']}"
+        )
+
+    if args.queries > 0:
+        query_pool = build_discovery_queries()
+        sampled_queries, _, _ = take_round_robin(query_pool, args.queries, "discovery_queries")
+        print("\n=== DISCOVERY_QUERIES (use web_search last 3 days) ===")
+        for q in sampled_queries:
+            print(f"- {q}")
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--hours", type=int, default=72)
     p.add_argument("--rss-limit", type=int, default=90)
     p.add_argument("--non-rss-sample", type=int, default=8)
-    p.add_argument("--queries", type=int, default=4)
+    p.add_argument("--queries", type=int, default=None)
+    p.add_argument("--from-inbox", action="store_true")
+    p.add_argument("--inbox-limit", type=int, default=40)
     args = p.parse_args()
 
+    if args.queries is None:
+        args.queries = 0 if args.from_inbox else 4
+
     known_urls, known_titles = load_known_state()
+    if args.from_inbox:
+        run_from_inbox(args, known_urls, known_titles)
+        return
+
     cutoff = datetime.now(timezone.utc) - timedelta(hours=args.hours)
 
     conn = sqlite3.connect(EDITORIAL_DB)
@@ -285,15 +386,7 @@ def main():
         non_rss_sources, args.non_rss_sample, "non_rss_sources"
     )
 
-    year = datetime.now().year
-    query_pool = [
-        f'"open weights" OR "technical report" LLM OR VLM benchmark {year}',
-        f'"vision-language-action" OR "humanoid robot" sim-to-real github {year}',
-        f'"JWST" OR "astrophysics" OR "orbital launch" discovery {year}',
-        f'"reinforcement learning" OR "combinatorial optimization" solver benchmark {year}',
-        f'site:habr.com (LLM OR VLA OR робототехника OR астрофизика) {year}',
-        f'site:nplus1.ru (искусственный интеллект OR робот OR космос) {year}',
-    ]
+    query_pool = build_discovery_queries()
     sampled_queries, q_start, q_next = take_round_robin(
         query_pool, args.queries, "discovery_queries"
     )

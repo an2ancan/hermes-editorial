@@ -80,3 +80,33 @@ CREATE TABLE collector_rr_state (
             offset INTEGER NOT NULL DEFAULT 0,
             updated_at TEXT DEFAULT (datetime('now'))
         );
+CREATE TABLE IF NOT EXISTS candidate_inbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    norm_url TEXT NOT NULL UNIQUE,
+    url TEXT NOT NULL,
+    title TEXT NOT NULL,
+    norm_title TEXT NOT NULL,
+    source_name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    summary TEXT DEFAULT '',
+    published_at TEXT,
+    tier TEXT NOT NULL DEFAULT 'normal',
+    status TEXT NOT NULL DEFAULT 'pending',
+    discovered_at TEXT NOT NULL DEFAULT (datetime('now')),
+    dispatched_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_candidate_inbox_status_tier
+    ON candidate_inbox(status, tier, discovered_at);
+CREATE TABLE IF NOT EXISTS source_poll_state (
+    source_id INTEGER PRIMARY KEY,
+    etag TEXT,
+    last_modified TEXT,
+    last_polled_at TEXT,
+    consecutive_errors INTEGER NOT NULL DEFAULT 0,
+    backoff_until TEXT
+);
+CREATE TABLE IF NOT EXISTS watcher_state (
+    key TEXT PRIMARY KEY,
+    value TEXT,
+    updated_at TEXT DEFAULT (datetime('now'))
+);

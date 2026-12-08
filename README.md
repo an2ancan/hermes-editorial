@@ -10,12 +10,12 @@ It automates source harvesting, freshness & duplicate filtering, fact-checking, 
   - **Weekly Trend Watch**: `trend-analyst`, `trend-reviewer`
   - **Support**: `scout`, `verifier`
 - `skills/` — Shared editorial skills (`editorial/*` and `telegram-news-author.md`).
-- `scripts/` — Python & Bash automation scripts deployed to `/opt/hermes/scripts/` (candidate prep, Kanban handoff/reject, post linter, FTS5 memory tool, Telegram publisher, Reddit draft generator, and Trend Watch pipeline).
+- `scripts/` — Python & Bash automation scripts deployed to `/opt/hermes/scripts/` (background `editorial_watcher.py`, candidate prep, Kanban handoff/reject, post linter, FTS5 memory tool, Telegram publisher, Reddit draft generator, and Trend Watch pipeline).
 - `data/` — SQLite schema (`schema.sql`), curated source seed (`seed_sources.sql`, `sources.md`), and DB check utilities (`data/tools/`).
 - `config/` — Sanitized root Hermes config (`hermes-config.yaml`) and `telegram.env.example`.
 - `cron/` — Root scheduled jobs (`daily-news-digest`).
 - `kanban/` — Editorial Kanban board definition (`board.json`).
-- `infra/` — Local SearXNG (`docker-compose.yml` + `settings.yml`), `systemd` unit (`hermes-dashboard.service`), and pinned Python requirements (`requirements-trends.txt`) for `/opt/hermes/.venv-trends`.
+- `infra/` — Local SearXNG (`docker-compose.yml` + `settings.yml`), `systemd` units (`hermes-dashboard.service`, `editorial-watcher.service`), and pinned Python requirements (`requirements-trends.txt`) for `/opt/hermes/.venv-trends`.
 - `setup.sh` — Idempotent bootstrap script for Ubuntu hosts.
 - `deploy.sh` — Safe, idempotent VPS deployment script (`--dry-run`, `--restart-dashboard`) used by CD.
 
@@ -42,17 +42,23 @@ It automates source harvesting, freshness & duplicate filtering, fact-checking, 
    ```bash
    hermes auth
    ```
-4. **Start the dashboard & cron**:
+4. **Start the services & cron**:
    ```bash
-   sudo systemctl start hermes-dashboard
+   sudo systemctl start hermes-dashboard editorial-watcher
    ```
 
-## Scheduled Jobs
+## Background Watcher & Scheduled Jobs
+
+`editorial-watcher.service` runs `/opt/hermes/scripts/editorial_watcher.py` continuously with zero LLM token usage:
+- Polls RSS/Atom feeds every **15 minutes** (with `ETag` / `If-Modified-Since` and per-source exponential backoff).
+- Polls non-RSS and `search:` sources via local **SearXNG** in rotating batches every **60 minutes**.
+- Deduplicates candidates into `candidate_inbox` (`editorial.db`) and triggers `hermes -p collector` on an event-driven basis (10 min debounce for `breaking` releases, batched triggers for `normal` items, and backpressure when Kanban `queue` has `>= 6` ready posts).
+- Once `editorial-watcher` is active, the legacy 8-hour `editorial-collector` cron job can be disabled or lowered to a daily discovery fallback.
 
 | Profile | Job Name | Schedule | Purpose |
 |---|---|---|---|
 | `default` (root) | `daily-news-digest` | `0 21 * * *` (Europe/Berlin) | Daily Germany/Russia/World digest to admin Telegram |
-| `collector` | `editorial-collector` | Every `480m` (8h) | Harvests RSS/arXiv/GitHub/web sources (<72h) and creates Kanban tickets |
+| `collector` | `editorial-collector` | Every `480m` (optional fallback) | Legacy/fallback source scan (`prepare_candidates.py`) |
 | `publisher` | `editorial-trigger` | Hourly `10:00–22:00` | Publishes next approved RU/EN post from Kanban |
 | `trend-analyst` | `weekly-trends-digest` | `0 12 * * 6` (Sat 12:00) | Runs 21-day Trend Watch (`ai` → `space` → `robotics`) |
 

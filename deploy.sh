@@ -43,6 +43,10 @@ run_cmd() {
 
 # 1. Scripts & data tools (never --delete; preserve runtime data & DBs)
 echo "[1/6] Syncing scripts and data tools..."
+WATCHER_SCRIPT_CHANGED=false
+if [ ! -e "$OPT_HERMES/scripts/editorial_watcher.py" ] || ! cmp -s "$REPO_DIR/scripts/editorial_watcher.py" "$OPT_HERMES/scripts/editorial_watcher.py"; then
+  WATCHER_SCRIPT_CHANGED=true
+fi
 run_cmd mkdir -p "$OPT_HERMES/scripts" "$OPT_HERMES/data"
 rsync "${RSYNC_OPTS[@]}" "$REPO_DIR/scripts/" "$OPT_HERMES/scripts/"
 if $DRY_RUN; then
@@ -175,6 +179,8 @@ fi
 
 UNIT_CHANGED=false
 UNIT_DEST="/etc/systemd/system/hermes-dashboard.service"
+WATCHER_UNIT_CHANGED=false
+WATCHER_UNIT_DEST="/etc/systemd/system/editorial-watcher.service"
 if [ -d /etc/systemd/system ]; then
   if [ ! -e "$UNIT_DEST" ] || ! cmp -s "$REPO_DIR/infra/systemd/hermes-dashboard.service" "$UNIT_DEST"; then
     UNIT_CHANGED=true
@@ -186,6 +192,19 @@ if [ -d /etc/systemd/system ]; then
     run_cmd systemctl restart hermes-dashboard
   else
     echo "  -> hermes-dashboard restart not needed"
+  fi
+
+  if [ ! -e "$WATCHER_UNIT_DEST" ] || ! cmp -s "$REPO_DIR/infra/systemd/editorial-watcher.service" "$WATCHER_UNIT_DEST"; then
+    WATCHER_UNIT_CHANGED=true
+    run_cmd cp "$REPO_DIR/infra/systemd/editorial-watcher.service" "$WATCHER_UNIT_DEST"
+    run_cmd systemctl daemon-reload
+    run_cmd systemctl enable editorial-watcher.service
+  fi
+
+  if $WATCHER_UNIT_CHANGED || $WATCHER_SCRIPT_CHANGED || ! systemctl is-active --quiet editorial-watcher; then
+    run_cmd systemctl restart editorial-watcher
+  else
+    echo "  -> editorial-watcher restart not needed"
   fi
 fi
 
@@ -219,6 +238,14 @@ fi
 if command -v systemctl >/dev/null 2>&1; then
   systemctl is-active --quiet hermes-dashboard
   echo "  -> hermes-dashboard.service is active"
+  if systemctl is-active --quiet editorial-watcher; then
+    echo "  -> editorial-watcher.service is active"
+  elif $DRY_RUN; then
+    echo "  -> [dry-run] editorial-watcher.service not yet active on host"
+  else
+    echo "ERROR: editorial-watcher.service is not active" >&2
+    exit 1
+  fi
 fi
 
 if command -v curl >/dev/null 2>&1; then
