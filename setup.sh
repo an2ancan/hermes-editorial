@@ -100,10 +100,13 @@ if [ -d /etc/systemd/system ]; then
   cp "$REPO_DIR/infra/systemd/hermes-dashboard.service" /etc/systemd/system/hermes-dashboard.service
   cp "$REPO_DIR/infra/systemd/editorial-watcher.service" /etc/systemd/system/editorial-watcher.service
   cp "$REPO_DIR/infra/systemd/hermes-metrics-exporter.service" /etc/systemd/system/hermes-metrics-exporter.service
+  cp "$REPO_DIR/infra/systemd/editorial-cleanup.service" /etc/systemd/system/editorial-cleanup.service
+  cp "$REPO_DIR/infra/systemd/editorial-cleanup.timer" /etc/systemd/system/editorial-cleanup.timer
   systemctl daemon-reload || true
   systemctl enable hermes-dashboard.service || true
   systemctl enable editorial-watcher.service || true
   systemctl enable hermes-metrics-exporter.service || true
+  systemctl enable --now editorial-cleanup.timer || true
 fi
 
 echo "=== Setup complete! ==="

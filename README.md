@@ -15,7 +15,7 @@ It automates source harvesting, freshness & duplicate filtering, fact-checking, 
 - `config/` — Sanitized root Hermes config (`hermes-config.yaml`) and `telegram.env.example`.
 - `cron/` — Root scheduled jobs (`daily-news-digest`).
 - `kanban/` — Editorial Kanban board definition (`board.json`).
-- `infra/` — Local SearXNG (`docker-compose.yml` + `settings.yml`), monitoring stack (`infra/monitoring/` with Prometheus, Grafana, `node_exporter`, and provisioned dashboards), `systemd` units (`hermes-dashboard.service`, `editorial-watcher.service`, `hermes-metrics-exporter.service`), and pinned Python requirements (`requirements-trends.txt`) for `/opt/hermes/.venv-trends`.
+- `infra/` — Local SearXNG (`docker-compose.yml` + `settings.yml`), monitoring stack (`infra/monitoring/` with Prometheus, Grafana, `node_exporter`, and provisioned dashboards), `systemd` units (`hermes-dashboard.service`, `editorial-watcher.service`, `hermes-metrics-exporter.service`, `editorial-cleanup.service`/`.timer`), and pinned Python requirements (`requirements-trends.txt`) for `/opt/hermes/.venv-trends`.
 - `setup.sh` — Idempotent bootstrap script for Ubuntu hosts.
 - `deploy.sh` — Safe, idempotent VPS deployment script (`--dry-run`, `--restart-dashboard`) used by CD.
 
@@ -75,6 +75,7 @@ The repository includes a pre-provisioned monitoring stack (`infra/monitoring/` 
 | `collector` | `editorial-collector` | Every `480m` (optional fallback) | Legacy/fallback source scan (`prepare_candidates.py`) |
 | `publisher` | `editorial-trigger` | Hourly `10:00–22:00` (`no_agent: true`) | Publishes next approved RU/EN post deterministically via `run_publish_next.sh` (0 LLM tokens) |
 | `trend-analyst` | `weekly-trends-digest` | `0 12 * * 6` (Sat 12:00) | Runs 21-day Trend Watch (`ai` → `space` → `robotics`) |
+| `systemd` timer | `editorial-cleanup.timer` | Weekly (`Sun 04:00`) | Prunes old Kanban tasks/artifacts, stale sandboxes, `state.db` messages (>14d, keeping token stats), cache, and `journalctl` (`200M`) |
 
 ## Security & Secrets
 

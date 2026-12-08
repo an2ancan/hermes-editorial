@@ -253,6 +253,26 @@ if [ -d /etc/systemd/system ]; then
   else
     echo "  -> hermes-metrics-exporter restart not needed"
   fi
+
+  CLEANUP_UNIT_CHANGED=false
+  CLEANUP_SVC_DEST="/etc/systemd/system/editorial-cleanup.service"
+  CLEANUP_TMR_DEST="/etc/systemd/system/editorial-cleanup.timer"
+  if [ ! -e "$CLEANUP_SVC_DEST" ] || ! cmp -s "$REPO_DIR/infra/systemd/editorial-cleanup.service" "$CLEANUP_SVC_DEST"; then
+    CLEANUP_UNIT_CHANGED=true
+    run_cmd cp "$REPO_DIR/infra/systemd/editorial-cleanup.service" "$CLEANUP_SVC_DEST"
+  fi
+  if [ ! -e "$CLEANUP_TMR_DEST" ] || ! cmp -s "$REPO_DIR/infra/systemd/editorial-cleanup.timer" "$CLEANUP_TMR_DEST"; then
+    CLEANUP_UNIT_CHANGED=true
+    run_cmd cp "$REPO_DIR/infra/systemd/editorial-cleanup.timer" "$CLEANUP_TMR_DEST"
+  fi
+  if $CLEANUP_UNIT_CHANGED; then
+    run_cmd systemctl daemon-reload
+  fi
+  if $CLEANUP_UNIT_CHANGED || ! systemctl is-active --quiet editorial-cleanup.timer; then
+    run_cmd systemctl enable --now editorial-cleanup.timer
+  else
+    echo "  -> editorial-cleanup.timer already active"
+  fi
 fi
 
 # 6. Post-deploy smoke checks
@@ -299,6 +319,14 @@ if command -v systemctl >/dev/null 2>&1; then
     echo "  -> [dry-run] hermes-metrics-exporter.service not yet active on host"
   else
     echo "ERROR: hermes-metrics-exporter.service is not active" >&2
+    exit 1
+  fi
+  if systemctl is-active --quiet editorial-cleanup.timer; then
+    echo "  -> editorial-cleanup.timer is active"
+  elif $DRY_RUN; then
+    echo "  -> [dry-run] editorial-cleanup.timer not yet active on host"
+  else
+    echo "ERROR: editorial-cleanup.timer is not active" >&2
     exit 1
   fi
 fi

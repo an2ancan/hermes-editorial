@@ -270,7 +270,7 @@ Managed by Hermes Agent's built-in Kanban subsystem and helper scripts:
 | `scripts/trend_pdf.py` | Renders RU/EN Trend Watch PDFs with `matplotlib` + `fpdf2` (`DejaVuSans`) | `trend_pipeline.py` |
 | `scripts/trend_pipeline.py` | End-to-end Trend Watch orchestrator (harvest → analyze → review → PDF → publish) | `run_trend_pipeline.sh` |
 | `scripts/run_trend_pipeline.sh` | Shell wrapper executing `trend_pipeline.py` inside `.venv-trends` | `trend-analyst` cron |
-| `scripts/cleanup_editorial.py` | Prunes stale Kanban attachments/posts/images/raw artifacts | Maintenance |
+| `scripts/cleanup_editorial.py` | Prunes old Kanban tasks/artifacts, stale desktop sandboxes, old `state.db` `messages` (preserving token stats), cache, and `journalctl` | `editorial-cleanup.timer` (Sun 04:00) |
 | `scripts/show_digest.py` | Quick inspector for Kanban DB digests | Operator / debugging |
 | `data/tools/check_*.py` | Standalone DB/post diagnostics (`check_dup.py`, `check_links.py`, `check_post.py`, `check_topic.py`) | Operator / debugging |
 
@@ -289,6 +289,7 @@ Managed by Hermes Agent's built-in Kanban subsystem and helper scripts:
   - `hermes-dashboard.service`: runs `/root/.local/bin/hermes dashboard` (`After=network.target docker.service`).
   - `editorial-watcher.service`: runs `/usr/bin/python3 /opt/hermes/scripts/editorial_watcher.py` (`MemoryMax=256M`, `Restart=always`, `RestartSec=15`).
   - `hermes-metrics-exporter.service`: runs `/usr/bin/python3 /opt/hermes/scripts/hermes_metrics_exporter.py` on `127.0.0.1:9108` (`MemoryMax=64M`, 25s scrape cache, read-only SQLite access).
+  - `editorial-cleanup.service` + `editorial-cleanup.timer`: weekly (`Sun 04:00`) cleanup of old Kanban tasks/artifacts (`--days 3`), old `state.db` `messages` (`--state-days 14`, preserving `sessions` and `session_model_usage` token counters), stale Docker sandboxes (`--sandbox-hours 24`), Hermes cache (`--cache-days 7`), and `journalctl --vacuum-size=200M`.
 - **Monitoring Stack (`infra/monitoring/` → `/opt/monitoring/`)**:
   - All monitoring ports bind strictly to `127.0.0.1` (`network_mode: host`):
     - `node-exporter` (`127.0.0.1:9100`, `mem_limit: 32m`): host CPU, RAM, Swap, and `/` SSD filesystem metrics.

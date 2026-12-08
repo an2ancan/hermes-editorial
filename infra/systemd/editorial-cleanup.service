@@ -1,0 +1,9 @@
+[Unit]
+Description=Hermes Editorial Weekly Disk & State Cleanup
+After=network.target docker.service
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/hermes
+ExecStart=/usr/bin/python3 /opt/hermes/scripts/cleanup_editorial.py --days 3 --state-days 14 --sandbox-hours 24 --cache-days 7 --journal-size 200M

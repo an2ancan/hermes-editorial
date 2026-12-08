@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-import shutil
-import time
-import sqlite3
 import argparse
-from pathlib import Path
 from datetime import datetime, timezone
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import subprocess
+import time
 
 BOARDS_DIR = Path("/root/.hermes/kanban/boards")
 POSTS_DIR = Path("/opt/hermes/data/posts")
@@ -164,9 +166,187 @@ def cleanup_dumps(cutoff_ts: float, dry_run: bool):
 
     print(f"[DUMPS/TMP] Old session dumps {'to remove' if dry_run else 'removed'}: {removed} ({freed_bytes / 1024 / 1024:.2f} MB)")
 
+def _parse_docker_ts(raw: str) -> float | None:
+    s = raw.strip()
+    if not s:
+        return None
+    s = re.sub(r"\.\d+(?=[Z+\-])", "", s).replace("Z", "+00:00")
+    try:
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except ValueError:
+        return None
+
+
+def cleanup_sandboxes(sandbox_hours: float, dry_run: bool):
+    if sandbox_hours <= 0 or not shutil.which("docker"):
+        return
+    cutoff_ts = time.time() - sandbox_hours * 3600.0
+    proc = subprocess.run(
+        [
+            "docker",
+            "ps",
+            "-a",
+            "--filter",
+            "ancestor=nousresearch/hermes-sandbox:desktop",
+            "--format",
+            "{{.ID}}",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        print(f"[SANDBOX] WARN docker ps failed: {proc.stderr.strip()}")
+        return
+
+    cids = [c.strip() for c in proc.stdout.splitlines() if c.strip()]
+    stale_ids: list[str] = []
+    for cid in cids:
+        insp = subprocess.run(
+            ["docker", "inspect", "--format", "{{.Created}}", cid],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if insp.returncode != 0:
+            continue
+        ts = _parse_docker_ts(insp.stdout)
+        if ts is not None and ts <= cutoff_ts:
+            stale_ids.append(cid)
+
+    print(
+        f"[SANDBOX] Total desktop sandboxes: {len(cids)} | "
+        f"Older than {sandbox_hours:g}h {'to remove' if dry_run else 'removing'}: {len(stale_ids)}"
+    )
+    if not dry_run:
+        for cid in stale_ids:
+            subprocess.run(["docker", "rm", "-f", cid], capture_output=True, check=False)
+        subprocess.run(["docker", "image", "prune", "-f"], capture_output=True, check=False)
+
+
+def cleanup_journal(journal_size: str, dry_run: bool):
+    if not journal_size or not shutil.which("journalctl"):
+        return
+    if dry_run:
+        usage = subprocess.run(
+            ["journalctl", "--disk-usage"], capture_output=True, text=True, check=False
+        )
+        info = usage.stdout.strip() or "unknown"
+        print(f"[JOURNAL] {info} | Would vacuum to {journal_size}")
+        return
+    proc = subprocess.run(
+        ["journalctl", f"--vacuum-size={journal_size}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    msg = (proc.stdout or proc.stderr).strip().splitlines()
+    print(f"[JOURNAL] Vacuumed to {journal_size}: {msg[-1] if msg else 'done'}")
+
+
+def cleanup_state_dbs(state_days: float, dry_run: bool):
+    if state_days <= 0:
+        return
+    cutoff_ts = time.time() - state_days * 86400.0
+    dbs = [HERMES_ROOT / "state.db"] + sorted(
+        (HERMES_ROOT / "profiles").glob("*/state.db")
+    )
+    dbs = [p for p in dbs if p.exists()]
+    if not dbs:
+        return
+
+    total_msgs = 0
+    for db_path in dbs:
+        label = "default" if db_path.parent == HERMES_ROOT else db_path.parent.name
+        size_before = db_path.stat().st_size
+        try:
+            if dry_run:
+                conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=30.0)
+            else:
+                conn = sqlite3.connect(str(db_path), timeout=30.0)
+            conn.execute("PRAGMA busy_timeout = 30000")
+            has_tbl = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages'"
+            ).fetchone()
+            if not has_tbl:
+                conn.close()
+                continue
+
+            where_sql = (
+                "session_id IN ("
+                "SELECT id FROM sessions "
+                "WHERE COALESCE(ended_at, last_activity_at, started_at) < ? "
+                "AND COALESCE(pinned, 0) = 0)"
+            )
+            cnt = conn.execute(
+                f"SELECT COUNT(*) FROM messages WHERE {where_sql}", (cutoff_ts,)
+            ).fetchone()[0]
+            total_msgs += cnt
+
+            if cnt > 0 and not dry_run:
+                conn.execute(f"DELETE FROM messages WHERE {where_sql}", (cutoff_ts,))
+                conn.commit()
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                conn.execute("VACUUM")
+                conn.close()
+                size_after = db_path.stat().st_size
+                print(
+                    f"[STATE_DB:{label}] Deleted {cnt} old messages "
+                    f"({size_before / 1048576:.1f} MB -> {size_after / 1048576:.1f} MB)"
+                )
+            else:
+                conn.close()
+                if cnt > 0:
+                    print(
+                        f"[STATE_DB:{label}] Old messages to delete: {cnt} "
+                        f"(current size: {size_before / 1048576:.1f} MB)"
+                    )
+        except Exception as exc:
+            print(f"[STATE_DB:{label}] WARN failed: {exc}")
+
+    print(
+        f"[STATE_DB] Total messages older than {state_days:g}d "
+        f"{'to delete' if dry_run else 'deleted'}: {total_msgs}"
+    )
+
+
+def cleanup_cache(cache_days: float, dry_run: bool):
+    if cache_days <= 0:
+        return
+    cache_dir = HERMES_ROOT / "cache"
+    if not cache_dir.is_dir():
+        return
+    cutoff_ts = time.time() - cache_days * 86400.0
+    removed = 0
+    freed_bytes = 0
+    for f in cache_dir.rglob("*"):
+        if not f.is_file():
+            continue
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        if st.st_mtime <= cutoff_ts:
+            removed += 1
+            freed_bytes += st.st_size
+            if not dry_run:
+                f.unlink(missing_ok=True)
+    print(
+        f"[CACHE] Files older than {cache_days:g}d "
+        f"{'to remove' if dry_run else 'removed'}: {removed} ({freed_bytes / 1048576:.2f} MB)"
+    )
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Cleanup old Hermes editorial tasks and temp files.")
+    parser = argparse.ArgumentParser(description="Cleanup old Hermes editorial tasks, sandboxes, logs, cache, and state transcripts.")
     parser.add_argument("--days", type=float, default=1.0, help="Delete done/archived tasks older than N days (default: 1.0, supports fractions like 0.5 or 0)")
+    parser.add_argument("--sandbox-hours", type=float, default=24.0, help="Remove desktop sandbox containers older than N hours (0 = skip)")
+    parser.add_argument("--journal-size", default="200M", help="Vacuum systemd journal to size (empty string = skip)")
+    parser.add_argument("--state-days", type=float, default=14.0, help="Delete message transcripts in state.db for sessions older than N days (0 = skip)")
+    parser.add_argument("--cache-days", type=float, default=7.0, help="Delete Hermes cache files older than N days (0 = skip)")
     parser.add_argument("--dry-run", action="store_true", help="Show what would be deleted without making changes")
     args = parser.parse_args()
 
@@ -177,6 +357,10 @@ def main():
     active_ids = cleanup_kanban(cutoff_ts, args.dry_run)
     cleanup_artifacts(active_ids, cutoff_ts, args.dry_run)
     cleanup_dumps(cutoff_ts, args.dry_run)
+    cleanup_sandboxes(args.sandbox_hours, args.dry_run)
+    cleanup_state_dbs(args.state_days, args.dry_run)
+    cleanup_cache(args.cache_days, args.dry_run)
+    cleanup_journal(args.journal_size, args.dry_run)
 
 if __name__ == "__main__":
     main()
