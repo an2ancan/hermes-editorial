@@ -101,4 +101,7 @@ INSERT INTO editorial_sources VALUES(105,'European Earth Observation & Satellite
 INSERT INTO editorial_sources VALUES(106,'European Humanoids & Robotics (Neura, 1X, Agile)','search:("Neura Robotics" OR "1X Technologies" OR "Agile Robots" OR "ANYbotics") (robot OR humanoid OR release OR deployment)','robotics_eu',1,'2026-11-18 10:46:00');
 INSERT INTO editorial_sources VALUES(107,'Wayve Embodied AI & UK/EU Autonomy','search:site:wayve.ai/thinking OR ("Wayve" (autonomy OR model OR GAIA OR Lingo))','robotics_eu',1,'2026-11-18 10:46:01');
 INSERT INTO editorial_sources VALUES(108,'vLLM + AMD: KV-кэш на NVMe в 1% от пропускной способности DRAM','https://alphasignal.ai/news/vllm-ditches-expensive-dram-and-runs-kimi-k3-on-nvme-within-1','general',1,'2026-11-23 21:56:02');
+INSERT INTO editorial_sources (name, url, category)
+VALUES ('Y Combinator Blog', 'https://www.ycombinator.com/blog/rss', 'media_triggers')
+ON CONFLICT(url) DO NOTHING;
 INSERT INTO trend_cycle_state VALUES(1,'["ai","space","robotics"]',2,6,21,'2026-12-05 11:08:03');

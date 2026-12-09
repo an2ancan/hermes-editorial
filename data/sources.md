@@ -12,6 +12,9 @@
 - DFKI (Германия): https://www.dfki.de/en/web/news-media/press-releases
 - Max Planck: https://is.mpg.de/news
 
+## Стартапы
+- Y Combinator (официальный блог): https://www.ycombinator.com/blog/ ([RSS](https://www.ycombinator.com/blog/rss))
+
 ## Лаборатории и робототехника (Китай)
 - BAAI: https://www.baai.ac.cn/english.html
 - Shanghai AI Lab: https://www.shlab.org.cn/

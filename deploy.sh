@@ -68,6 +68,23 @@ if [ ! -e "$OPT_HERMES/data/sources.md" ] || ! cmp -s "$REPO_DIR/data/sources.md
   run_cmd cp "$REPO_DIR/data/sources.md" "$OPT_HERMES/data/sources.md"
 fi
 
+if [ -f "$OPT_HERMES/data/editorial.db" ]; then
+  echo "  -> Registering Y Combinator Blog RSS..."
+  run_cmd python3 - "$OPT_HERMES/data/editorial.db" <<'PYTHON'
+import sqlite3
+import sys
+from pathlib import Path
+
+db_uri = Path(sys.argv[1]).resolve().as_uri() + "?mode=rw"
+with sqlite3.connect(db_uri, uri=True, timeout=30) as conn:
+    conn.execute("""
+        INSERT INTO editorial_sources (name, url, category)
+        VALUES ('Y Combinator Blog', 'https://www.ycombinator.com/blog/rss', 'media_triggers')
+        ON CONFLICT(url) DO NOTHING;
+    """)
+PYTHON
+fi
+
 # 2. Shared editorial skills
 echo "[2/6] Syncing shared editorial skills..."
 run_cmd mkdir -p "$HERMES_HOME/skills/editorial"
