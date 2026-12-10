@@ -40,11 +40,11 @@ TICK_SEC = int(os.environ.get("WATCHER_TICK_SEC", "60"))
 BREAKING_DEBOUNCE_SEC = int(os.environ.get("WATCHER_BREAKING_DEBOUNCE_SEC", "600"))
 NORMAL_BATCH_MIN = int(os.environ.get("WATCHER_NORMAL_BATCH_MIN", "6"))
 NORMAL_MAX_WAIT_SEC = int(os.environ.get("WATCHER_NORMAL_MAX_WAIT_SEC", "10800"))
-QUEUE_BACKPRESSURE = int(os.environ.get("WATCHER_QUEUE_BACKPRESSURE", "6"))
+QUEUE_BACKPRESSURE = int(os.environ.get("WATCHER_QUEUE_BACKPRESSURE", "4"))
 COLLECTOR_COOLDOWN_SEC = int(os.environ.get("WATCHER_COLLECTOR_COOLDOWN_SEC", "1800"))
 COLLECTOR_TIMEOUT_SEC = int(os.environ.get("WATCHER_COLLECTOR_TIMEOUT_SEC", "900"))
 MAX_AGE_HOURS = int(os.environ.get("WATCHER_MAX_AGE_HOURS", "72"))
-DISPATCH_LIMIT = int(os.environ.get("WATCHER_DISPATCH_LIMIT", "40"))
+DISPATCH_LIMIT = int(os.environ.get("WATCHER_DISPATCH_LIMIT", "20"))
 
 BREAKING_CATEGORIES = {
     "ai_us",
@@ -701,6 +701,20 @@ def evaluate_and_trigger(conn: sqlite3.Connection, now: datetime, no_trigger: bo
         set_watcher_kv(conn, "backpressure_active", "0")
         return
 
+    queue_depth = get_queue_depth()
+    hard_cap = QUEUE_BACKPRESSURE + 1
+    if queue_depth >= hard_cap:
+        set_watcher_kv(conn, "backpressure_active", "1")
+        cur_state = (queue_depth, pending_total)
+        now_m = time.monotonic()
+        if _LAST_BACKPRESSURE_LOG[0] != cur_state or (now_m - _LAST_BACKPRESSURE_LOG[1]) >= 900.0:
+            log(
+                f"Hard backpressure active: queue_depth={queue_depth} >= {hard_cap}, "
+                f"holding all {pending_total} pending items (breaking={breaking_count})"
+            )
+            _LAST_BACKPRESSURE_LOG = (cur_state, now_m)
+        return
+
     oldest_breaking_row = conn.execute(
         "SELECT MIN(discovered_at) FROM candidate_inbox WHERE status = 'pending' AND tier = 'breaking'"
     ).fetchone()
@@ -717,7 +731,6 @@ def evaluate_and_trigger(conn: sqlite3.Connection, now: datetime, no_trigger: bo
             reason = f"breaking (count={breaking_count}, oldest_age={int(age_sec)}s)"
 
     if reason is None:
-        queue_depth = get_queue_depth()
         if queue_depth >= QUEUE_BACKPRESSURE:
             set_watcher_kv(conn, "backpressure_active", "1")
             cur_state = (queue_depth, pending_total)

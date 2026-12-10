@@ -34,13 +34,14 @@ def check_freshness(body: str, max_age_hours: int):
 
 def main():
     parser = argparse.ArgumentParser(description="Create Editorial Kanban Ticket")
-    parser.add_argument("--title", required=True, help='Например: "[Score: 7.50] Заголовок на русском"')
+    parser.add_argument("--title", required=True, help='Например: "[Score: 8.40] Заголовок на русском"')
     parser.add_argument("--body", required=True, help="Полное тело карточки с URL, датой, резюме и оценками")
     parser.add_argument("--assignee", default="info-summarizer", help="Начальный исполнитель (по умолчанию info-summarizer)")
     parser.add_argument("--status", default="ready", help="Начальный статус (по умолчанию ready)")
     parser.add_argument("--priority", type=int, default=0)
     parser.add_argument("--max-age-hours", type=int, default=72, help="Макс. возраст публикации в часах (0 = отключить)")
-    parser.add_argument("--min-score", type=float, default=7.5, help="Минимальный Score для создания тикета (0 = отключить)")
+    parser.add_argument("--min-score", type=float, default=8.2, help="Минимальный Score для создания тикета (0 = отключить)")
+    parser.add_argument("--max-queue", type=int, default=5, help="Макс. размер очереди ready/queue (0 = отключить)")
     args = parser.parse_args()
 
     title = args.title.strip()
@@ -76,6 +77,33 @@ def main():
     now = int(time.time())
     conn = sqlite3.connect(DB_PATH, timeout=15.0)
     cur = conn.cursor()
+
+    if args.max_queue > 0:
+        queue_count = cur.execute(
+            "SELECT count(*) FROM tasks WHERE status = 'ready' AND assignee = 'queue'"
+        ).fetchone()[0]
+        if queue_count >= args.max_queue:
+            conn.close()
+            print(json.dumps({
+                "status": "SKIPPED_QUEUE_FULL",
+                "queue_count": queue_count,
+                "max_queue": args.max_queue,
+                "title": title,
+            }, ensure_ascii=False))
+            return
+        active_count = cur.execute(
+            "SELECT count(*) FROM tasks WHERE status NOT IN ('done', 'archived')"
+        ).fetchone()[0]
+        max_active = args.max_queue + 2
+        if active_count >= max_active:
+            conn.close()
+            print(json.dumps({
+                "status": "SKIPPED_PIPELINE_FULL",
+                "active_count": active_count,
+                "max_active": max_active,
+                "title": title,
+            }, ensure_ascii=False))
+            return
 
     if primary_url:
         dup = cur.execute(
