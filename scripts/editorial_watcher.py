@@ -40,7 +40,7 @@ TICK_SEC = int(os.environ.get("WATCHER_TICK_SEC", "60"))
 BREAKING_DEBOUNCE_SEC = int(os.environ.get("WATCHER_BREAKING_DEBOUNCE_SEC", "600"))
 NORMAL_BATCH_MIN = int(os.environ.get("WATCHER_NORMAL_BATCH_MIN", "6"))
 NORMAL_MAX_WAIT_SEC = int(os.environ.get("WATCHER_NORMAL_MAX_WAIT_SEC", "10800"))
-QUEUE_BACKPRESSURE = int(os.environ.get("WATCHER_QUEUE_BACKPRESSURE", "4"))
+QUEUE_BACKPRESSURE = int(os.environ.get("WATCHER_QUEUE_BACKPRESSURE", "6"))
 COLLECTOR_COOLDOWN_SEC = int(os.environ.get("WATCHER_COLLECTOR_COOLDOWN_SEC", "1800"))
 COLLECTOR_TIMEOUT_SEC = int(os.environ.get("WATCHER_COLLECTOR_TIMEOUT_SEC", "900"))
 MAX_AGE_HOURS = int(os.environ.get("WATCHER_MAX_AGE_HOURS", "72"))
@@ -702,18 +702,7 @@ def evaluate_and_trigger(conn: sqlite3.Connection, now: datetime, no_trigger: bo
         return
 
     queue_depth = get_queue_depth()
-    hard_cap = QUEUE_BACKPRESSURE + 1
-    if queue_depth >= hard_cap:
-        set_watcher_kv(conn, "backpressure_active", "1")
-        cur_state = (queue_depth, pending_total)
-        now_m = time.monotonic()
-        if _LAST_BACKPRESSURE_LOG[0] != cur_state or (now_m - _LAST_BACKPRESSURE_LOG[1]) >= 900.0:
-            log(
-                f"Hard backpressure active: queue_depth={queue_depth} >= {hard_cap}, "
-                f"holding all {pending_total} pending items (breaking={breaking_count})"
-            )
-            _LAST_BACKPRESSURE_LOG = (cur_state, now_m)
-        return
+    hard_cap = QUEUE_BACKPRESSURE + 2
 
     oldest_breaking_row = conn.execute(
         "SELECT MIN(discovered_at) FROM candidate_inbox WHERE status = 'pending' AND tier = 'breaking'"
@@ -721,14 +710,19 @@ def evaluate_and_trigger(conn: sqlite3.Connection, now: datetime, no_trigger: bo
     last_run_dt = get_watcher_ts(conn, "last_collector_run_at")
     since_last_sec = (now - last_run_dt).total_seconds() if last_run_dt else 10**9
 
+    breaking_cooldown = COLLECTOR_COOLDOWN_SEC * 2 if queue_depth >= hard_cap else COLLECTOR_COOLDOWN_SEC
+
     reason = None
     if breaking_count > 0 and oldest_breaking_row and oldest_breaking_row[0]:
         oldest_dt = datetime.strptime(oldest_breaking_row[0], "%Y-%m-%d %H:%M:%S").replace(
             tzinfo=timezone.utc
         )
         age_sec = (now - oldest_dt).total_seconds()
-        if age_sec >= BREAKING_DEBOUNCE_SEC and since_last_sec >= COLLECTOR_COOLDOWN_SEC:
-            reason = f"breaking (count={breaking_count}, oldest_age={int(age_sec)}s)"
+        if age_sec >= BREAKING_DEBOUNCE_SEC and since_last_sec >= breaking_cooldown:
+            reason = (
+                f"breaking (count={breaking_count}, oldest_age={int(age_sec)}s, "
+                f"queue_depth={queue_depth})"
+            )
 
     if reason is None:
         if queue_depth >= QUEUE_BACKPRESSURE:

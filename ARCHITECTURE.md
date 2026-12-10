@@ -73,12 +73,13 @@ Instead of running an LLM collector on a blind 8-hour schedule, ingestion is spl
 ### Trigger State Machine & Backpressure
 Before triggering `hermes -p collector chat --oneshot`, `editorial_watcher.py` acquires a non-blocking exclusive `fcntl.flock` on `/opt/hermes/data/.collector.lock`:
 
-1. **Hard & Normal Backpressure**:
+1. **Backpressure & Priority Eviction**:
    - Checks Kanban `queue` depth in `kanban.db`: `SELECT count(*) FROM tasks WHERE status = 'ready' AND assignee = 'queue'`.
-   - If `queue_depth >= WATCHER_QUEUE_BACKPRESSURE + 1` (default `5`), **all** triggers (including `breaking`) are held (hard backpressure).
-2. **Breaking trigger**: Fires when `queue_depth < 5`, `breaking_count > 0`, the oldest `pending` breaking item is at least `WATCHER_BREAKING_DEBOUNCE_SEC=600` (10 min) old (allowing primary sources to arrive before aggregators), and at least `WATCHER_COLLECTOR_COOLDOWN_SEC=1800` (30 min) has elapsed since `last_collector_run_at`.
+   - `WATCHER_QUEUE_BACKPRESSURE` defaults to `6` (pauses `normal` batches when `queue_depth >= 6`).
+   - When `queue_depth >= 8` (`WATCHER_QUEUE_BACKPRESSURE + 2`), `breaking` triggers use a 2× cooldown (`3600s`) so high-score breaking news can still enter and displace weaker items via `create_ticket.py` without burning tokens.
+2. **Breaking trigger**: Fires when `breaking_count > 0`, the oldest `pending` breaking item is at least `WATCHER_BREAKING_DEBOUNCE_SEC=600` (10 min) old (allowing primary sources to arrive before aggregators), and the active breaking cooldown has elapsed since `last_collector_run_at`.
 3. **Normal trigger**:
-   - If `queue_depth >= WATCHER_QUEUE_BACKPRESSURE` (default `4`), normal triggers are held (backpressure).
+   - If `queue_depth >= WATCHER_QUEUE_BACKPRESSURE` (default `6`), normal triggers are held (backpressure).
    - Otherwise fires if `since_last >= 1800s` AND (`pending_total >= WATCHER_NORMAL_BATCH_MIN` (`6`) OR `since_last >= WATCHER_NORMAL_MAX_WAIT_SEC` (`10800s`, 3h)).
 4. **Dispatch lifecycle**:
    - Selects up to `WATCHER_DISPATCH_LIMIT=20` rows (`breaking` first, primary categories first, newest first) and marks them `status='dispatched'`.
@@ -100,7 +101,7 @@ Before triggering `hermes -p collector chat --oneshot`, `editorial_watcher.py` a
 | `WATCHER_BREAKING_DEBOUNCE_SEC` | `600` | Debounce window for `breaking` items |
 | `WATCHER_NORMAL_BATCH_MIN` | `6` | Minimum pending count to trigger normal batch |
 | `WATCHER_NORMAL_MAX_WAIT_SEC` | `10800` | Max wait before flushing smaller normal batch |
-| `WATCHER_QUEUE_BACKPRESSURE` | `4` | Pause normal triggers at `>= N` posts (and all triggers at `>= N+1`) |
+| `WATCHER_QUEUE_BACKPRESSURE` | `6` | Pause normal triggers at `>= N` posts (2× breaking cooldown at `>= N+2`) |
 | `WATCHER_COLLECTOR_COOLDOWN_SEC` | `1800` | Minimum gap between `collector` runs |
 | `WATCHER_COLLECTOR_TIMEOUT_SEC` | `900` | Subprocess timeout for `collector` run |
 | `WATCHER_MAX_AGE_HOURS` | `72` | Freshness cutoff & pending expiry window |
@@ -140,7 +141,7 @@ flowchart LR
    - **Full mode**: runs `prepare_candidates.py --hours 72 --rss-limit 90 --non-rss-sample 8 --queries 4` + up to 12 `web_search` calls.
    - **Scoring rubric**: evaluates 4 criteria (0–10 each) oriented toward mass-audience tech/science relevance: mass-reader interest ("So What?", `>= 7.5`), breakthrough/novelty (favoring major AI shifts, combinatorics, or new AI aspects while filtering out narrow benchmarks, deep astrophysics details, and routine arXiv/robotics papers), primary source/artifacts, and clarity without jargon overload. Passing requires arithmetic mean `Score >= 8.2`, criterion 1 `>= 7.5`, and no criterion `< 7.0` (veto).
    - Verifies duplicates via `check_ticket.py --url <URL> --keywords <...>`.
-   - Creates up to 1–3 tickets in `status='ready'`, `assignee='info-summarizer'` via `create_ticket.py` (which enforces `Дата публикации: YYYY-MM-DD` within `--max-age-hours 72`, `--min-score 8.2`, and `--max-queue 5` / `active_count < 7`, returning `SKIPPED_STALE`, `SKIPPED_LOW_SCORE`, `SKIPPED_QUEUE_FULL`, `SKIPPED_PIPELINE_FULL`, or `SKIPPED_DUPLICATE` if violated).
+   - Creates up to 1–3 tickets in `status='ready'`, `assignee='info-summarizer'` via `create_ticket.py` (which enforces `Дата публикации: YYYY-MM-DD` within `--max-age-hours 72`, `--min-score 8.2`, and `--max-queue 8` with score-based eviction: if `ready/queue` has 8 tickets, a strictly higher-scoring candidate evicts the lowest-scoring queued ticket; otherwise returns `SKIPPED_QUEUE_FULL`).
 2. **`info-summarizer`**:
    - Selects the next ticket via `memory_tool.py next-ticket --ignore-busy` (prioritizes returns, then highest `[Score: X.XX]`).
    - Downloads primary text and candidate images via `fetch_source.py` into `/opt/hermes/data/raw/<TASK_ID>.txt` and `/opt/hermes/data/images/<TASK_ID>.png`.

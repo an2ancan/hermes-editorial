@@ -41,7 +41,7 @@ def main():
     parser.add_argument("--priority", type=int, default=0)
     parser.add_argument("--max-age-hours", type=int, default=72, help="Макс. возраст публикации в часах (0 = отключить)")
     parser.add_argument("--min-score", type=float, default=8.2, help="Минимальный Score для создания тикета (0 = отключить)")
-    parser.add_argument("--max-queue", type=int, default=5, help="Макс. размер очереди ready/queue (0 = отключить)")
+    parser.add_argument("--max-queue", type=int, default=8, help="Макс. размер очереди ready/queue с вытеснением более слабых по Score (0 = отключить)")
     args = parser.parse_args()
 
     title = args.title.strip()
@@ -58,18 +58,19 @@ def main():
         }, ensure_ascii=False))
         return
 
-    if args.min_score > 0:
-        sm = re.search(r"\[Score:\s*([0-9]+(?:\.[0-9]+)?)\]", title, re.IGNORECASE)
-        if not sm:
-            sm = re.search(r"Score\s*:\s*([0-9]+(?:\.[0-9]+)?)", body, re.IGNORECASE)
-        if sm and float(sm.group(1)) < args.min_score:
-            print(json.dumps({
-                "status": "SKIPPED_LOW_SCORE",
-                "score": float(sm.group(1)),
-                "min_score": args.min_score,
-                "title": title,
-            }, ensure_ascii=False))
-            return
+    sm = re.search(r"\[Score:\s*([0-9]+(?:\.[0-9]+)?)\]", title, re.IGNORECASE)
+    if not sm:
+        sm = re.search(r"Score\s*:\s*([0-9]+(?:\.[0-9]+)?)", body, re.IGNORECASE)
+    new_score = float(sm.group(1)) if sm else None
+
+    if args.min_score > 0 and new_score is not None and new_score < args.min_score:
+        print(json.dumps({
+            "status": "SKIPPED_LOW_SCORE",
+            "score": new_score,
+            "min_score": args.min_score,
+            "title": title,
+        }, ensure_ascii=False))
+        return
 
     urls = URL_RE.findall(body)
     primary_url = urls[0] if urls else ""
@@ -77,33 +78,6 @@ def main():
     now = int(time.time())
     conn = sqlite3.connect(DB_PATH, timeout=15.0)
     cur = conn.cursor()
-
-    if args.max_queue > 0:
-        queue_count = cur.execute(
-            "SELECT count(*) FROM tasks WHERE status = 'ready' AND assignee = 'queue'"
-        ).fetchone()[0]
-        if queue_count >= args.max_queue:
-            conn.close()
-            print(json.dumps({
-                "status": "SKIPPED_QUEUE_FULL",
-                "queue_count": queue_count,
-                "max_queue": args.max_queue,
-                "title": title,
-            }, ensure_ascii=False))
-            return
-        active_count = cur.execute(
-            "SELECT count(*) FROM tasks WHERE status NOT IN ('done', 'archived')"
-        ).fetchone()[0]
-        max_active = args.max_queue + 2
-        if active_count >= max_active:
-            conn.close()
-            print(json.dumps({
-                "status": "SKIPPED_PIPELINE_FULL",
-                "active_count": active_count,
-                "max_active": max_active,
-                "title": title,
-            }, ensure_ascii=False))
-            return
 
     if primary_url:
         dup = cur.execute(
@@ -133,6 +107,68 @@ def main():
         }, ensure_ascii=False))
         return
 
+    evicted_info = None
+    if args.max_queue > 0:
+        queue_rows = cur.execute(
+            "SELECT id, title, body, created_at FROM tasks WHERE status = 'ready' AND assignee = 'queue'"
+        ).fetchall()
+        if len(queue_rows) >= args.max_queue:
+            def _row_score(r):
+                m = re.search(r"\[Score:\s*([0-9]+(?:\.[0-9]+)?)\]", r[1] or "", re.IGNORECASE)
+                if not m:
+                    m = re.search(r"Score\s*:\s*([0-9]+(?:\.[0-9]+)?)", r[2] or "", re.IGNORECASE)
+                return float(m.group(1)) if m else 0.0
+
+            weakest = min(queue_rows, key=lambda r: (_row_score(r), r[3] or 0))
+            weakest_id, weakest_title, _, _ = weakest
+            weakest_score = _row_score(weakest)
+            if new_score is not None and new_score > weakest_score:
+                cols = {c[1] for c in cur.execute("PRAGMA table_info(tasks)")}
+                set_parts = ["status = 'done'"]
+                if "claim_lock" in cols:
+                    set_parts.append("claim_lock = NULL")
+                if "claimed_by" in cols:
+                    set_parts.append("claimed_by = NULL")
+                cur.execute(f"UPDATE tasks SET {', '.join(set_parts)} WHERE id = ?", (weakest_id,))
+                reason = f"вытеснено более сильной новостью [Score: {new_score:.2f}] (было {weakest_score:.2f})"
+                tables = {r[0] for r in cur.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if "task_comments" in tables:
+                    cur.execute(
+                        "INSERT INTO task_comments (task_id, author, body, created_at) VALUES (?, 'collector', ?, ?)",
+                        (weakest_id, f"Отклонено: {reason}", now),
+                    )
+                if "task_events" in tables:
+                    cur.execute(
+                        "INSERT INTO task_events (task_id, run_id, kind, payload, created_at) VALUES (?, NULL, 'rejected', ?, ?)",
+                        (weakest_id, json.dumps({"author": "collector", "reason": reason}, ensure_ascii=False), now),
+                    )
+                evicted_info = {"id": weakest_id, "score": weakest_score, "title": weakest_title}
+            else:
+                conn.close()
+                print(json.dumps({
+                    "status": "SKIPPED_QUEUE_FULL",
+                    "queue_count": len(queue_rows),
+                    "max_queue": args.max_queue,
+                    "min_queue_score": weakest_score,
+                    "new_score": new_score,
+                    "title": title,
+                }, ensure_ascii=False))
+                return
+        else:
+            active_count = cur.execute(
+                "SELECT count(*) FROM tasks WHERE status NOT IN ('done', 'archived')"
+            ).fetchone()[0]
+            max_active = args.max_queue + 2
+            if active_count >= max_active:
+                conn.close()
+                print(json.dumps({
+                    "status": "SKIPPED_PIPELINE_FULL",
+                    "active_count": active_count,
+                    "max_active": max_active,
+                    "title": title,
+                }, ensure_ascii=False))
+                return
+
     task_id = f"t_{uuid.uuid4().hex[:8]}"
 
     cur.execute(
@@ -154,14 +190,17 @@ def main():
     conn.commit()
     conn.close()
 
-    print(json.dumps({
+    out = {
         "status": "CREATED",
         "id": task_id,
         "board": "editorial",
         "column": args.status,
         "assignee": args.assignee,
         "title": title,
-    }, ensure_ascii=False))
+    }
+    if evicted_info:
+        out["evicted"] = evicted_info
+    print(json.dumps(out, ensure_ascii=False))
 
 
 if __name__ == "__main__":
