@@ -97,13 +97,11 @@ else
 fi
 
 if [ -d /etc/systemd/system ]; then
-  cp "$REPO_DIR/infra/systemd/hermes-dashboard.service" /etc/systemd/system/hermes-dashboard.service
   cp "$REPO_DIR/infra/systemd/editorial-watcher.service" /etc/systemd/system/editorial-watcher.service
   cp "$REPO_DIR/infra/systemd/hermes-metrics-exporter.service" /etc/systemd/system/hermes-metrics-exporter.service
   cp "$REPO_DIR/infra/systemd/editorial-cleanup.service" /etc/systemd/system/editorial-cleanup.service
   cp "$REPO_DIR/infra/systemd/editorial-cleanup.timer" /etc/systemd/system/editorial-cleanup.timer
   systemctl daemon-reload || true
-  systemctl enable hermes-dashboard.service || true
   systemctl enable editorial-watcher.service || true
   systemctl enable hermes-metrics-exporter.service || true
   systemctl enable --now editorial-cleanup.timer || true
@@ -114,4 +112,4 @@ echo "Next steps:"
 echo "  1. Install Hermes Agent if not installed: https://github.com/NousResearch/hermes-agent (commit 8fc0374447)"
 echo "  2. Edit $HERMES_HOME/.env and $OPT_HERMES/config/telegram.env with your API keys & Telegram tokens"
 echo "  3. Replace YOUR_TELEGRAM_CHAT_ID in $HERMES_HOME/cron/jobs.json and $HERMES_HOME/profiles/trend-analyst/cron/jobs.json"
-echo "  4. Authenticate providers (e.g. hermes auth) and start: systemctl start hermes-dashboard editorial-watcher hermes-metrics-exporter"
+echo "  4. Authenticate providers (e.g. hermes auth) build the Webapp (hermes webapp --build-only), start the gateway (hermes gateway install) and: systemctl start editorial-watcher hermes-metrics-exporter"

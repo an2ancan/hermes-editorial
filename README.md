@@ -17,7 +17,7 @@ It automates source harvesting, freshness & duplicate filtering, fact-checking, 
 - `kanban/` — Editorial Kanban board definition (`board.json`).
 - `infra/` — Local SearXNG (`docker-compose.yml` + `settings.yml`), monitoring stack (`infra/monitoring/` with Prometheus, Grafana, `node_exporter`, and provisioned dashboards), `systemd` units (`hermes-dashboard.service`, `editorial-watcher.service`, `hermes-metrics-exporter.service`, `editorial-cleanup.service`/`.timer`), and pinned Python requirements (`requirements-trends.txt`) for `/opt/hermes/.venv-trends`.
 - `setup.sh` — Idempotent bootstrap script for Ubuntu hosts.
-- `deploy.sh` — Safe, idempotent VPS deployment script (`--dry-run`, `--restart-dashboard`) used by CD.
+- `deploy.sh` — Safe, idempotent VPS deployment script (`--dry-run`, `--restart-gateway`) used by CD.
 
 ## Prerequisites
 
@@ -44,7 +44,8 @@ It automates source harvesting, freshness & duplicate filtering, fact-checking, 
    ```
 4. **Start the services & cron**:
    ```bash
-   sudo systemctl start hermes-dashboard editorial-watcher hermes-metrics-exporter
+   hermes webapp --build-only && hermes gateway install   # gateway serves Kanban dispatch, Telegram and the Webapp
+   sudo systemctl start editorial-watcher hermes-metrics-exporter
    ```
 
 ## Monitoring (Grafana + Prometheus)
@@ -59,7 +60,18 @@ The repository includes a pre-provisioned monitoring stack (`infra/monitoring/` 
   ```bash
   ssh -L 3000:127.0.0.1:3000 hermes-vps
   ```
+
   Then open `http://localhost:3000` (default login: `admin` / `hermes-local-admin`; override via `/opt/monitoring/.env` with `GRAFANA_ADMIN_USER` and `GRAFANA_ADMIN_PASSWORD`).
+
+## Hermes Webapp
+
+The gateway serves the Hermes Webapp (replacement for the deprecated Web Dashboard) on `127.0.0.1:9119` only:
+```bash
+ssh -L 9119:127.0.0.1:9119 hermes-vps
+hermes webapp --no-open   # on the VPS: prints a one-use sign-in link, open it locally
+```
+Or add `hermes-vps` as an **SSH** connection in Hermes Desktop.
+
 
 ## Background Watcher & Scheduled Jobs
 
@@ -91,9 +103,9 @@ GitHub Actions automates validation and deployment via [`.github/workflows/ci.ym
   - All JSON and YAML files parse cleanly.
   - SQLite schema (`data/schema.sql`) and seed (`data/seed_sources.sql`) initialize cleanly in memory.
   - Secret and hygiene scan passes with no leaked keys, tokens, or personal chat IDs.
-- **CD (`deploy.yml` + `deploy.sh`)**: Runs automatically on pushes to `main` (after `ci` passes) and manually via `workflow_dispatch` (with optional `dry_run` and `restart_dashboard` inputs). It syncs repository files to `/opt/hermes/.deploy-staging` over SSH and executes `deploy.sh`, which:
+- **CD (`deploy.yml` + `deploy.sh`)**: Runs automatically on pushes to `main` (after `ci` passes) and manually via `workflow_dispatch` (with optional `dry_run` and `restart_gateway` inputs). It syncs repository files to `/opt/hermes/.deploy-staging` over SSH and executes `deploy.sh`, which:
   - Updates `scripts/`, `data/tools/`, `data/sources.md`, shared `skills/`, `profiles/` (`SOUL.md`, `profile.yaml`, `config.yaml`, custom skills/scripts, and symlinks), `config/hermes-config.yaml`, and `kanban/board.json`.
-  - Applies change-aware infrastructure updates for `.venv-trends` (`requirements-trends.txt`), SearXNG (`docker compose up -d`), and `hermes-dashboard.service`.
+  - Applies change-aware infrastructure updates for `.venv-trends` (`requirements-trends.txt`), SearXNG (`docker compose up -d`), the Webapp bundle (`hermes webapp --build-only`), and a `hermes-gateway` restart when the root config changes (skipped while Kanban workers are live unless `--restart-gateway`).
   - Intentionally **preserves** live `.env`, `telegram.env`, `auth.json`, runtime databases (`editorial.db`, `kanban.db`, `state.db`), `memories/`, `sessions/`, bundled skills, and live `cron/jobs.json` files.
   - Runs post-deploy smoke checks (`py_compile`, `editorial.db` query, `systemd` active check, SearXNG HTTP health).
 

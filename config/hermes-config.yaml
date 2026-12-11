@@ -327,3 +327,12 @@ session:
   max_sessions: 4
 dashboard:
   theme: mono
+webapp:
+  enabled: true
+  host: 127.0.0.1
+  port: 9119
+_default_plugins_installed:
+  - google
+  - hermes-mobile-app-connector
+  - qqbot
+  - weixin

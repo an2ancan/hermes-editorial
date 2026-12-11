@@ -40,7 +40,7 @@ flowchart TD
 Auxiliary components:
 - **`scout`** and **`verifier`**: standalone discovery and verification profiles.
 - **`daily-news-digest`**: root-level scheduled digest (`0 21 * * *`) delivering Germany/Russia/World summaries to admin Telegram.
-- **`hermes-dashboard.service`**: Hermes Web Dashboard (`hermes dashboard`) managed by `systemd`.
+- **`hermes-gateway`** (systemd user unit): runs Kanban dispatch, Telegram, cron and serves the Hermes Webapp on `127.0.0.1:9119` (`webapp.*` in `config/hermes-config.yaml`; replaces the deprecated Web Dashboard).
 
 ---
 
@@ -291,7 +291,7 @@ Managed by Hermes Agent's built-in Kanban subsystem and helper scripts:
   - Container `searxng/searxng:latest` bound to `127.0.0.1:8888->8080`.
   - Configured with `formats: [html, json]`, `limiter: false`; enables `brave`, `arxiv`, `github`, `semantic scholar`; disables `duckduckgo`, `qwant`, `startpage`.
 - **`systemd` Services (`infra/systemd/`)**:
-  - `hermes-dashboard.service`: runs `/root/.local/bin/hermes dashboard` (`After=network.target docker.service`).
+  - Hermes Webapp: served by `hermes-gateway` on `127.0.0.1:9119`. Access via `ssh -L 9119:127.0.0.1:9119 hermes-vps` + one-use link from `hermes webapp --no-open`, or Hermes Desktop with an SSH connection.
   - `editorial-watcher.service`: runs `/usr/bin/python3 /opt/hermes/scripts/editorial_watcher.py` (`MemoryMax=256M`, `Restart=always`, `RestartSec=15`).
   - `hermes-metrics-exporter.service`: runs `/usr/bin/python3 /opt/hermes/scripts/hermes_metrics_exporter.py` on `127.0.0.1:9108` (`MemoryMax=64M`, 25s scrape cache, read-only SQLite access).
   - `editorial-cleanup.service` + `editorial-cleanup.timer`: weekly (`Sun 04:00`) cleanup of old Kanban tasks/artifacts (`--days 3`), old `state.db` `messages` (`--state-days 14`, preserving `sessions` and `session_model_usage` token counters), stale Docker sandboxes (`--sandbox-hours 24`), Hermes cache (`--cache-days 7`), and `journalctl --vacuum-size=200M`.
@@ -316,9 +316,9 @@ Managed by Hermes Agent's built-in Kanban subsystem and helper scripts:
   - Runs on PRs to `main`, pushes to non-`main` branches, and via `workflow_call` before every deploy.
   - Enforces: no tracked symlinks (`120000`), `bash -n` on all shell scripts, `python3 -m py_compile` on all Python scripts, full JSON & YAML parsing, SQLite `:memory:` dry-run of `data/schema.sql` + `data/seed_sources.sql`, and secret/hygiene scanning (blocking `.env`, `auth.json`, `*.db`, API keys, tokens, and personal chat IDs).
 - **CD Deployment (`.github/workflows/deploy.yml` + `deploy.sh`)**:
-  - Triggered on pushes to `main` (after `ci` passes) and manual `workflow_dispatch` (`dry_run`, `restart_dashboard` inputs).
+  - Triggered on pushes to `main` (after `ci` passes) and manual `workflow_dispatch` (`dry_run`, `restart_gateway` inputs).
   - Syncs repository to `/opt/hermes/.deploy-staging/` over SSH (with `StrictHostKeyChecking=yes`) and runs `deploy.sh`:
     - Updates scripts, skills, profiles, root config, `board.json`, and symlinks.
-    - Performs change-aware updates for `.venv-trends` (SHA-256 stamp), SearXNG (`docker compose up -d`), and `systemd` units (`hermes-dashboard`, `editorial-watcher`).
+    - Performs change-aware updates for `.venv-trends` (SHA-256 stamp), SearXNG (`docker compose up -d`), and `systemd` units (`editorial-watcher`, `hermes-metrics-exporter`, cleanup timer), retires the legacy `hermes-dashboard` unit, builds the Webapp bundle and restarts `hermes-gateway` on root-config changes (skipped while workers are live unless `--restart-gateway`).
     - **Preserves live runtime state**: never overwrites or deletes `.env`, `telegram.env`, `auth.json`, `*.db`, `memories/`, `sessions/`, bundled skills, or live `cron/jobs.json`.
     - Runs post-deploy smoke checks (`py_compile`, read-only `editorial.db` query, `systemctl is-active`, and SearXNG HTTP health check).

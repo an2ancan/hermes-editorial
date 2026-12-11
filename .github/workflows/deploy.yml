@@ -12,8 +12,8 @@ on:
         description: "Run deploy.sh with --dry-run (no changes applied)"
         type: boolean
         default: false
-      restart_dashboard:
-        description: "Force restart hermes-dashboard.service"
+      restart_gateway:
+        description: "Force restart hermes-gateway (interrupts running Kanban workers)"
         type: boolean
         default: false
 
@@ -87,14 +87,14 @@ jobs:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
-          INPUT_RESTART: ${{ inputs.restart_dashboard }}
+          INPUT_RESTART: ${{ inputs.restart_gateway }}
         run: |
           FLAGS=()
           if [ "$INPUT_DRY_RUN" = "true" ]; then
             FLAGS+=(--dry-run)
           fi
           if [ "$INPUT_RESTART" = "true" ]; then
-            FLAGS+=(--restart-dashboard)
+            FLAGS+=(--restart-gateway)
           fi
           ssh -i "$HOME/.ssh/deploy_key" \
             -o IdentitiesOnly=yes \

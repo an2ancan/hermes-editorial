@@ -2,19 +2,19 @@
 set -euo pipefail
 
 DRY_RUN=false
-RESTART_DASHBOARD=false
+RESTART_GATEWAY=false
 
 for arg in "$@"; do
   case "$arg" in
     --dry-run)
       DRY_RUN=true
       ;;
-    --restart-dashboard)
-      RESTART_DASHBOARD=true
+    --restart-gateway|--restart-dashboard)
+      RESTART_GATEWAY=true
       ;;
     *)
       echo "Unknown argument: $arg" >&2
-      echo "Usage: $0 [--dry-run] [--restart-dashboard]" >&2
+      echo "Usage: $0 [--dry-run] [--restart-gateway]" >&2
       exit 2
       ;;
   esac
@@ -23,6 +23,8 @@ done
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HERMES_HOME="${HERMES_HOME:-/root/.hermes}"
 OPT_HERMES="${OPT_HERMES:-/opt/hermes}"
+HERMES_BIN="${HERMES_BIN:-/root/.local/bin/hermes}"
+WEBAPP_PORT="${WEBAPP_PORT:-9119}"
 SEARXNG_DIR="${SEARXNG_DIR:-/opt/searxng}"
 MONITORING_DIR="${MONITORING_DIR:-/opt/monitoring}"
 
@@ -226,23 +228,35 @@ else
   fi
 fi
 
-UNIT_CHANGED=false
-UNIT_DEST="/etc/systemd/system/hermes-dashboard.service"
 WATCHER_UNIT_CHANGED=false
 WATCHER_UNIT_DEST="/etc/systemd/system/editorial-watcher.service"
 EXPORTER_UNIT_CHANGED=false
 EXPORTER_UNIT_DEST="/etc/systemd/system/hermes-metrics-exporter.service"
 if [ -d /etc/systemd/system ]; then
-  if [ ! -e "$UNIT_DEST" ] || ! cmp -s "$REPO_DIR/infra/systemd/hermes-dashboard.service" "$UNIT_DEST"; then
-    UNIT_CHANGED=true
-    run_cmd cp "$REPO_DIR/infra/systemd/hermes-dashboard.service" "$UNIT_DEST"
+  # The legacy Web Dashboard is replaced by the gateway-served Webapp (webapp.* in config.yaml).
+  # Retire its system unit so it never competes with the Webapp for the port.
+  LEGACY_DASHBOARD_UNIT="/etc/systemd/system/hermes-dashboard.service"
+  if [ -e "$LEGACY_DASHBOARD_UNIT" ]; then
+    echo "  -> Retiring legacy hermes-dashboard.service (replaced by gateway Webapp)"
+    run_cmd systemctl disable --now hermes-dashboard.service
+    run_cmd rm -f "$LEGACY_DASHBOARD_UNIT"
     run_cmd systemctl daemon-reload
+    RESTART_GATEWAY=true
   fi
 
-  if $UNIT_CHANGED || $ROOT_CONFIG_CHANGED || $RESTART_DASHBOARD; then
-    run_cmd systemctl restart hermes-dashboard
+  # Webapp bundle: no-op (~10s) when its build receipt is current, rebuilds after Hermes updates.
+  run_cmd "$HERMES_BIN" webapp --build-only
+
+  if $RESTART_GATEWAY; then
+    run_cmd "$HERMES_BIN" gateway restart --yes
+  elif $ROOT_CONFIG_CHANGED; then
+    # Never interrupt live Kanban workers on an ordinary deploy: without --yes the restart
+    # refuses (no TTY) while work is running. Re-run with --restart-gateway to force it.
+    if ! run_cmd "$HERMES_BIN" gateway restart </dev/null; then
+      echo "  -> WARNING: gateway busy, restart skipped; root config applies on next restart (deploy --restart-gateway)"
+    fi
   else
-    echo "  -> hermes-dashboard restart not needed"
+    echo "  -> hermes-gateway restart not needed"
   fi
 
   if [ ! -e "$WATCHER_UNIT_DEST" ] || ! cmp -s "$REPO_DIR/infra/systemd/editorial-watcher.service" "$WATCHER_UNIT_DEST"; then
@@ -320,8 +334,24 @@ else
 fi
 
 if command -v systemctl >/dev/null 2>&1; then
-  systemctl is-active --quiet hermes-dashboard
-  echo "  -> hermes-dashboard.service is active"
+  if $DRY_RUN; then
+    echo "  -> [dry-run] Skipping Webapp check"
+  else
+    WEBAPP_UP=false
+    for _ in $(seq 1 12); do
+      if curl -s -o /dev/null --max-time 3 "http://127.0.0.1:${WEBAPP_PORT}/"; then
+        WEBAPP_UP=true
+        break
+      fi
+      sleep 5
+    done
+    if $WEBAPP_UP; then
+      echo "  -> gateway Webapp answers on 127.0.0.1:${WEBAPP_PORT}"
+    else
+      echo "ERROR: gateway Webapp is not answering on 127.0.0.1:${WEBAPP_PORT}" >&2
+      exit 1
+    fi
+  fi
   if systemctl is-active --quiet editorial-watcher; then
     echo "  -> editorial-watcher.service is active"
   elif $DRY_RUN; then
