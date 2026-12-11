@@ -338,8 +338,8 @@ if command -v systemctl >/dev/null 2>&1; then
     echo "  -> [dry-run] Skipping Webapp check"
   else
     WEBAPP_UP=false
-    for _ in $(seq 1 12); do
-      if curl -s -o /dev/null --max-time 3 "http://127.0.0.1:${WEBAPP_PORT}/"; then
+    for _ in $(seq 1 24); do
+      if curl -sf -o /dev/null --max-time 3 "http://127.0.0.1:${WEBAPP_PORT}/"; then
         WEBAPP_UP=true
         break
       fi
