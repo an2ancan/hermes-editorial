@@ -148,6 +148,7 @@ model:
 platform_toolsets:
   cli:
     - file
+    - image_gen
     - kanban
     - skills
     - terminal
