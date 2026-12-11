@@ -297,7 +297,7 @@ def _llm_judge_duplicate(
     candidate_text: str,
     matches: list[dict],
 ) -> tuple[str, str]:
-    """Ask publisher LLM (gpt-6-luna) whether candidate duplicates any suspicious match."""
+    """Ask publisher LLM (claude-haiku-5-5) whether candidate duplicates any suspicious match."""
     matches_block = "\n".join(
         f"{i}. [{m['processed_at']}] {m['title']}\n   Summary: {m['summary']}"
         for i, m in enumerate(matches, 1)

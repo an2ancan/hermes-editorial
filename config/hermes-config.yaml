@@ -103,8 +103,8 @@ hosted_rooms:
     max_messages: 10
     max_rounds: 3
 image_gen:
-  provider: openai-codex
-  model: gpt-image-2
+  provider: openrouter
+  model: qwen/qwen-image-3-pro
 kanban:
   review_dispatch: true
 known_builtin_toolsets:

@@ -35,10 +35,10 @@ It automates source harvesting, freshness & duplicate filtering, fact-checking, 
    sudo ./setup.sh
    ```
 2. **Configure secrets** (never commit `.env` files):
-   - `/root/.hermes/.env` — set `OPENROUTER_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USERS`.
+   - `/root/.hermes/.env` — set `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USERS`.
    - `/opt/hermes/config/telegram.env` — set `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` (`@ai_and_robots`), `TELEGRAM_CHAT_ID_EN` (`@sa2r_eng`), `TELEGRAM_ADMIN_CHAT_ID`.
    - Replace `YOUR_TELEGRAM_CHAT_ID` in `/root/.hermes/cron/jobs.json` and `/root/.hermes/profiles/trend-analyst/cron/jobs.json`.
-3. **Authenticate LLM providers** (if using OpenAI Codex fallback or image generation):
+3. **Authenticate LLM providers** (Claude via `ANTHROPIC_API_KEY`, or `hermes auth add anthropic --type api-key`):
    ```bash
    hermes auth
    ```
@@ -73,7 +73,7 @@ The repository includes a pre-provisioned monitoring stack (`infra/monitoring/` 
 |---|---|---|---|
 | `default` (root) | `daily-news-digest` | `0 21 * * *` (Europe/Berlin) | Daily Germany/Russia/World digest to admin Telegram |
 | `collector` | `editorial-collector` | Every `480m` (optional fallback) | Legacy/fallback source scan (`prepare_candidates.py`) |
-| `publisher` | `editorial-trigger` | Hourly `10:00–22:00` (`no_agent: true`) | Publishes next approved RU/EN post via `run_publish_next.sh` (0 tokens normally; on-demand `gpt-6-luna` duplicate judge on suspicious matches) |
+| `publisher` | `editorial-trigger` | Hourly `10:00–22:00` (`no_agent: true`) | Publishes next approved RU/EN post via `run_publish_next.sh` (0 tokens normally; on-demand `claude-haiku-5-5` duplicate judge on suspicious matches) |
 | `trend-analyst` | `weekly-trends-digest` | `0 12 * * 6` (Sat 12:00) | Runs 21-day Trend Watch (`ai` → `space` → `robotics`) |
 | `systemd` timer | `editorial-cleanup.timer` | Weekly (`Sun 04:00`) | Prunes old Kanban tasks/artifacts, stale sandboxes, `state.db` messages (>14d, keeping token stats), cache, and `journalctl` (`200M`) |
 

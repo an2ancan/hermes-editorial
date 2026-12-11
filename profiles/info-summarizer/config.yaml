@@ -99,7 +99,7 @@ hosted_rooms:
     max_rounds: 3
 image_gen:
   model: qwen/qwen-image-3-pro
-  provider: openai-codex
+  provider: openrouter
 kanban:
   review_dispatch: false
 known_builtin_toolsets:
@@ -145,10 +145,10 @@ model:
   default: openrouter/free
   provider: openrouter
   fallback_providers:
-    - provider: openai-codex
-      base_url: https://chatgpt.com/backend-api/codex
-      model: gpt-6-luna
-      api_mode: codex_responses
+    - provider: anthropic
+      base_url: https://api.anthropic.com
+      model: claude-haiku-5-5
+      api_mode: anthropic_messages
   api_mode: chat_completions
 platform_toolsets:
   cli:
@@ -262,9 +262,9 @@ session:
   max_sessions: 4
   max_concurrent: 4
 fallback_providers:
-  - provider: openai-codex
-    model: gpt-6-luna
-    base_url: https://chatgpt.com/backend-api/codex
+  - provider: anthropic
+    model: claude-haiku-5-5
+    base_url: https://api.anthropic.com
 
 disabled_tools:
   - kanban_request_changes
