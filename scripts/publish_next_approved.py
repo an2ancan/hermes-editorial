@@ -545,9 +545,22 @@ def main():
                 check=False,
             )
             print(f"PUBLISHED_AND_COMPLETED: {task_id}")
+            return
         else:
-            print(f"PUBLISH_PARTIAL_OR_FAILED: {task_id} (ru={ok_ru}, en={ok_en})")
-        return
+            subprocess.run(
+                [
+                    HERMES_BIN,
+                    "kanban",
+                    "block",
+                    task_id,
+                    f"Ошибка публикации в Telegram (ru={ok_ru}, en={ok_en})",
+                ],
+                check=False,
+            )
+            print(f"PUBLISH_PARTIAL_OR_FAILED: {task_id} (ru={ok_ru}, en={ok_en}) -> moved to blocked")
+            if target_id:
+                return
+            continue
 
     print("NO_APPROVED_POSTS")
 
