@@ -175,7 +175,7 @@ All 10 profiles reside under `profiles/<name>/` (deployed to `/root/.hermes/prof
 | `collector` | `openrouter`: `nvidia/nemotron-3-ultra-550b-a55b:free` | `anthropic:claude-haiku-5-5` | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Harvests sources, scores (`>=8.2`), creates Kanban tickets |
 | `info-summarizer` | `openrouter`: `openrouter/free` | `anthropic:claude-haiku-5-5` | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Fetches full text & images, writes EN `article_digest` & `facts_digest` |
 | `fact-checker` | `anthropic`: `claude-haiku-5-5` | — | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Fact-checks claims, verifies primary links & RU/EN duplicates |
-| `post-writer` | `anthropic`: `claude-sonnet-5-5` | — | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Writes RU & EN HTML posts (`lint_post.py`) |
+| `post-writer` | `anthropic`: `claude-opus-5-5` | — | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Writes RU & EN HTML posts (`lint_post.py`) |
 | `final-redactor` | `anthropic`: `claude-sonnet-5-5` | — | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Final RU/EN QA, visual check, approves into `queue` |
 | `publisher` | `anthropic`: `claude-haiku-5-5` | — | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Deterministic publisher + on-demand semantic duplicate judge |
 | `scout` | `openrouter`: `nvidia/nemotron-3-ultra-550b-a55b:free` | — | `openrouter:qwen/qwen-image-3-pro` | `5120` MB | Auxiliary source discovery |
