@@ -152,7 +152,7 @@ flowchart LR
    - Preserves exact English model, benchmark, and metric names for direct EN authoring.
    - Hands off via `kanban_handoff.py --to post-writer`.
 4. **`post-writer`**:
-   - Authors both `/opt/hermes/data/posts/<TASK_ID>.html` (RU for `@ai_and_robots`) and `/opt/hermes/data/posts/<TASK_ID>_en.html` (EN for `@sa2r_eng`), 850–960 visible characters, valid Telegram HTML (`<b>`, `<i>`, `<code>`, `<a href="...">`).
+   - Authors both `/opt/hermes/data/posts/<TASK_ID>.html` (RU for `@ai_and_robots`) and `/opt/hermes/data/posts/<TASK_ID>_en.html` (EN for `@sa2r_eng`), 900–1000 visible characters, valid Telegram HTML (`<b>`, `<i>`, `<code>`, `<a href="...">`).
    - Validates both files with `lint_post.py <TASK_ID>.html --pair <TASK_ID>_en.html` (`LINT_OK`, including unexpected script hygiene and RU↔EN metric cross-check).
    - Hands off via `kanban_handoff.py --to final-redactor`.
 5. **`final-redactor`**:
