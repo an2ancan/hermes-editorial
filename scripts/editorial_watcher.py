@@ -260,11 +260,15 @@ def fetch_rss_source(
     try:
         req = Request(url, headers=headers)
         with urlopen(req, timeout=12) as resp:
-            raw = resp.read(512_000)
+            raw = resp.read(4_194_304)
             new_etag = resp.headers.get("ETag")
             new_lm = resp.headers.get("Last-Modified")
 
-        root = ET.fromstring(raw)
+        try:
+            root = ET.fromstring(raw)
+        except ET.ParseError:
+            fixed = re.sub(rb'"(xmlns[:=])', rb'" \1', raw)
+            root = ET.fromstring(fixed)
         entries = root.findall(".//item") or root.findall(
             ".//{http://www.w3.org/2005/Atom}entry"
         )

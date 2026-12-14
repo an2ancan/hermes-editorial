@@ -148,8 +148,11 @@ def fetch_feed(src, cutoff, known_urls):
     try:
         req = Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; HermesEditorial/1.0)"})
         with urlopen(req, timeout=10) as resp:
-            raw = resp.read(512_000)
-        root = ET.fromstring(raw)
+            raw = resp.read(4_194_304)
+        try:
+            root = ET.fromstring(raw)
+        except ET.ParseError:
+            root = ET.fromstring(re.sub(rb'"(xmlns[:=])', rb'" \1', raw))
         entries = root.findall(".//item") or root.findall(".//{http://www.w3.org/2005/Atom}entry")
         out = []
         for el in entries[:15]:

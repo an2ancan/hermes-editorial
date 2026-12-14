@@ -9,10 +9,18 @@ search:
 
 engines:
   - name: duckduckgo
-    disabled: true
+    disabled: false
   - name: qwant
-    disabled: true
+    disabled: false
   - name: startpage
+    disabled: false
+  - name: bing
+    disabled: false
+  - name: yahoo
+    disabled: false
+  - name: google
+    disabled: true
+  - name: google cse
     disabled: true
   - name: brave
     disabled: false
