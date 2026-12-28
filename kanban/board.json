@@ -1,0 +1,11 @@
+{
+  "slug": "editorial",
+  "name": "Editorial",
+  "description": "Конвейер новостей: поиск, фактчекинг, написание постов и публикация в Telegram",
+  "icon": "📰",
+  "color": "",
+  "default_workdir": "/opt/hermes",
+  "project_id": null,
+  "created_at": 1794429001,
+  "archived": false
+}

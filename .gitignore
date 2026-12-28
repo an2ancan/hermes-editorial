@@ -1,0 +1,22 @@
+# Secrets & runtime environment
+.env
+*.env
+!*.env.example
+config/telegram.env
+!config/telegram.env.example
+auth.json
+
+# Runtime databases & caches
+*.db
+*.db-shm
+*.db-wal
+*.lock
+*.bak*
+__pycache__/
+*.pyc
+.venv*/
+tmp_trends/
+data/images/
+data/posts/
+data/raw/
+data/articles/

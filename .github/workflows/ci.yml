@@ -1,0 +1,133 @@
+name: CI
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches-ignore: [main]
+  workflow_call:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (SHA-256)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          git init --object-format=sha256
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c protocol.version=2 -c "http.extraheader=${AUTH_HEADER}" \
+            fetch --no-tags --depth=1 origin "${GITHUB_SHA}"
+          git checkout --detach FETCH_HEAD
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install CI dependencies
+        run: pip install pyyaml
+
+      - name: Ensure no symlinks are tracked in Git
+        run: |
+          git ls-files -s | awk '$1 == "120000" {print "ERROR: tracked symlink:", $0; err=1} END {exit err}'
+
+      - name: Check Bash script syntax
+        run: |
+          bash -n setup.sh deploy.sh scripts/run_trend_pipeline.sh profiles/trend-analyst/scripts/run_trend_pipeline.sh
+
+      - name: Check Python script syntax
+        run: |
+          python3 -m py_compile scripts/*.py data/tools/*.py
+
+      - name: Validate JSON and YAML files
+        run: |
+          python3 - << "EOF"
+          import glob, json, yaml
+
+          json_files = sorted(glob.glob("**/*.json", recursive=True))
+          for p in json_files:
+              with open(p, encoding="utf-8") as f:
+                  json.load(f)
+          print(f"Validated {len(json_files)} JSON files")
+
+          yaml_files = sorted(set(glob.glob("**/*.yaml", recursive=True) + glob.glob("**/*.yml", recursive=True)))
+          for p in yaml_files:
+              with open(p, encoding="utf-8") as f:
+                  yaml.safe_load(f)
+          print(f"Validated {len(yaml_files)} YAML files")
+          EOF
+
+      - name: Dry-run SQLite schema and seed
+        run: |
+          python3 - << "EOF"
+          import sqlite3
+
+          conn = sqlite3.connect(":memory:")
+          with open("data/schema.sql", encoding="utf-8") as f:
+              conn.executescript(f.read())
+          with open("data/seed_sources.sql", encoding="utf-8") as f:
+              conn.executescript(f.read())
+
+          sources_count = conn.execute("SELECT count(*) FROM editorial_sources").fetchone()[0]
+          cycle_count = conn.execute("SELECT count(*) FROM trend_cycle_state").fetchone()[0]
+          assert sources_count >= 1, f"Expected >= 1 editorial_sources, got {sources_count}"
+          assert cycle_count == 1, f"Expected 1 trend_cycle_state row, got {cycle_count}"
+          print(f"SQLite dry-run OK: editorial_sources={sources_count}, trend_cycle_state={cycle_count}")
+          EOF
+
+      - name: Secret and hygiene scan
+        env:
+          FORBIDDEN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
+        run: |
+          python3 - << "EOF"
+          import os, re, subprocess, sys
+
+          tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          forbidden_files = []
+          for p in tracked:
+              base = os.path.basename(p)
+              if (base == ".env" or base.endswith(".env")) and not base.endswith(".env.example"):
+                  forbidden_files.append(p)
+              elif base == "auth.json" or base.endswith(".db"):
+                  forbidden_files.append(p)
+          if forbidden_files:
+              print("ERROR: Forbidden tracked files:", forbidden_files)
+              sys.exit(1)
+
+          patterns = [
+              re.compile(r"sk-or-v1-[A-Za-z0-9]{15,}"),
+              re.compile(r"sk-[A-Za-z0-9]{25,}"),
+              re.compile(r"ghp_[A-Za-z0-9]{20,}"),
+              re.compile(r"AIza[A-Za-z0-9_-]{20,}"),
+              re.compile(r"-----BEGIN (OPENSSH|RSA|EC) PRIVATE KEY-----"),
+              re.compile(r"bot[0-9]{7,}:[A-Za-z0-9_-]{20,}"),
+              re.compile(r"telegram:[0-9]{6,}"),
+          ]
+          forbidden_chat_id = os.environ.get("FORBIDDEN_CHAT_ID", "").strip()
+          if forbidden_chat_id:
+              patterns.append(re.compile(re.escape(forbidden_chat_id)))
+
+          hits = []
+          for p in tracked:
+              if p.endswith(".env.example") or p == ".github/workflows/ci.yml":
+                  continue
+              if not os.path.isfile(p):
+                  continue
+              with open(p, encoding="utf-8", errors="ignore") as f:
+                  for idx, line in enumerate(f, 1):
+                      for pat in patterns:
+                          if pat.search(line):
+                              hits.append(f"{p}:{idx}: matched {pat.pattern}")
+          if hits:
+              print("ERROR: Potential secrets detected:\n" + "\n".join(hits))
+              sys.exit(1)
+
+          print(f"Secret and hygiene scan clean ({len(tracked)} tracked files)")
+          EOF

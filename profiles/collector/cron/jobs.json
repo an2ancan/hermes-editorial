@@ -1,0 +1,116 @@
+{
+  "jobs": [
+    {
+      "id": "c3bbf5bb7e09",
+      "name": "editorial-collector",
+      "prompt": "Выполни плановый обход источников для @ai_and_robots строго по регламенту из SOUL.md:\n1. НЕ вызывай skill_view и kanban_list. Запусти python3 /opt/hermes/scripts/prepare_candidates.py --hours 72 --rss-limit 90 --non-rss-sample 8 --queries 4.\n2. Выполни не более 12 вызовов web_search (8 не-RSS источников + 4 discovery-запроса) без повторных попыток при пустой выдаче.\n3. Выбери 6-8 лучших кандидатов, интересных широкому читателю (отсеивай узкие бенчмарки, глубокую астрофизику и рядовые пэйперы кроме прорывов, комбинаторики и новых аспектов в ИИ) и дочитай их через web_extract по 1 URL на вызов (чтобы failover при 429 переключался на следующего провайдера).\n4. Проверь топ-кандидатов через check_ticket.py и создай не более 1-3 карточек (Score >= 7.0) в колонке ready на info-summarizer через create_ticket.py (при SKIPPED_QUEUE_FULL / SKIPPED_PIPELINE_FULL сразу остановись).\n5. Верни краткую сводку без создания [Run]-тикетов.",
+      "skills": [],
+      "skill": null,
+      "model": null,
+      "provider": null,
+      "base_url": null,
+      "script": null,
+      "no_agent": false,
+      "monitor_script": null,
+      "monitor_url": null,
+      "monitor_state": null,
+      "context_from": null,
+      "schedule": {
+        "kind": "interval",
+        "minutes": 480,
+        "display": "every 480m"
+      },
+      "schedule_display": "every 480m",
+      "repeat": {
+        "times": null,
+        "completed": 78
+      },
+      "enabled": true,
+      "state": "scheduled",
+      "paused_at": null,
+      "paused_reason": null,
+      "created_at": "2026-11-12T00:13:25.694516+03:00",
+      "next_run_at": "2026-12-08T21:18:18.545092+03:00",
+      "last_run_at": "2026-12-08T15:37:40.715010+03:00",
+      "last_status": "ok",
+      "last_error": null,
+      "last_delivery_error": null,
+      "last_delivery_unverified": null,
+      "last_failure": {
+        "at": "2026-11-27T01:29:18.473631+03:00",
+        "detail": "Cron admission missing: the owner never admitted this fire"
+      },
+      "failure_streak": 0,
+      "deliver": "local",
+      "origin": null,
+      "enabled_toolsets": [
+        "file",
+        "kanban",
+        "terminal",
+        "web"
+      ],
+      "workdir": null,
+      "fire_claim": null,
+      "canonical_completions": [
+        "4e169c3d892c40c1921a10e75928c202"
+      ],
+      "last_dispatch": {
+        "scheduled_at": "2026-12-08T13:13:14.298307+03:00",
+        "dispatched_at": "2026-12-08T13:18:18.509816+03:00",
+        "lateness_seconds": 304.2,
+        "kind": "late"
+      }
+    },
+    {
+      "id": "e1d796999864",
+      "name": "Найди через поисковик 2-3 новые перспективные лабо",
+      "prompt": "Найди через поисковик 2-3 новые перспективные лаборатории, стартапа или блога по AI, робототехнике или космосу.\nЕсли у них есть открытый код, статьи или воспроизводимые результаты — добавь в базу:\npython3 /opt/hermes/scripts/memory_tool.py add-source \"<Имя>\" \"<URL>\" --category \"<категория>\"",
+      "skills": [],
+      "skill": null,
+      "model": null,
+      "provider": null,
+      "base_url": null,
+      "script": null,
+      "no_agent": false,
+      "monitor_script": null,
+      "monitor_url": null,
+      "monitor_state": null,
+      "context_from": null,
+      "schedule": {
+        "kind": "cron",
+        "expr": "0 3 * * 0",
+        "display": "0 3 * * 0"
+      },
+      "schedule_display": "0 3 * * 0",
+      "repeat": {
+        "times": null,
+        "completed": 1
+      },
+      "enabled": false,
+      "state": "paused",
+      "paused_at": "2026-11-16T23:45:30.912161+03:00",
+      "paused_reason": null,
+      "created_at": "2026-11-12T00:32:23.867867+03:00",
+      "next_run_at": "2026-11-22T03:00:00+03:00",
+      "last_run_at": "2026-11-16T23:44:41.261881+03:00",
+      "last_status": "ok",
+      "last_error": null,
+      "last_delivery_error": null,
+      "last_delivery_unverified": null,
+      "last_failure": null,
+      "failure_streak": 0,
+      "deliver": "local",
+      "origin": null,
+      "enabled_toolsets": [
+        "browser",
+        "code_execution"
+      ],
+      "workdir": null,
+      "fire_claim": null,
+      "canonical_completions": [
+        "02d23fb3cfe146e8a5babeee7a940c4d"
+      ]
+    }
+  ],
+  "updated_at": "2026-12-08T15:37:40.718801+03:00"
+}

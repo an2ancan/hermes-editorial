@@ -1,0 +1,17 @@
+[Unit]
+Description=Hermes Editorial Background News Watcher
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/hermes
+Environment="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/root/.local/bin"
+ExecStart=/usr/bin/python3 /opt/hermes/scripts/editorial_watcher.py
+Restart=always
+RestartSec=15
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

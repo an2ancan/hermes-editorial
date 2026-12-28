@@ -1,0 +1,62 @@
+{
+  "jobs": [
+    {
+      "id": "67f5cac33dae",
+      "name": "editorial-trigger",
+      "prompt": "Выполни плановый выпуск одного поста (RU + EN) из буфера queue строго по регламенту из /root/.hermes/profiles/publisher/SOUL.md: 1) проверь очередь ready + assignee='queue' на доске 'editorial' (если пусто — верни [SILENT]); 2) выбери пост с максимальным Score и прочитай оба файла (/opt/hermes/data/posts/<TASK_ID>.html и /opt/hermes/data/posts/<TASK_ID>_en.html); 3) проверь тему на дубликаты через python3 в базе /opt/hermes/data/editorial.db (не используй CLI sqlite3 и не обращайся к /opt/hermes/editorial.db) для обоих каналов; 4) проверь все внутренние ссылки вида https://t.me/ai_and_robots/<msg_id> и https://t.me/sa2r_eng/<msg_id> в обоих HTML-файлах по /opt/hermes/data/editorial.db и удали тег <a> у неподтверждённых или кросс-языковых ссылок; 5) опубликуй проверенный тикет командой `python3 /opt/hermes/scripts/publish_next_approved.py <TASK_ID>`.",
+      "skills": [],
+      "skill": null,
+      "model": null,
+      "provider": null,
+      "base_url": null,
+      "monitor_script": null,
+      "monitor_url": null,
+      "monitor_state": null,
+      "context_from": null,
+      "schedule": {
+        "kind": "cron",
+        "expr": "0 10,11,12,13,14,15,16,17,18,19,20,21,22 * * *",
+        "display": "0 10,11,12,13,14,15,16,17,18,19,20,21,22 * * *"
+      },
+      "schedule_display": "0 10,11,12,13,14,15,16,17,18,19,20,21,22 * * *",
+      "repeat": {
+        "times": null,
+        "completed": 276
+      },
+      "enabled": true,
+      "state": "scheduled",
+      "paused_at": null,
+      "paused_reason": null,
+      "created_at": "2026-11-14T12:44:37.031140+03:00",
+      "next_run_at": "2026-12-08T16:00:00+03:00",
+      "last_run_at": "2026-12-08T15:02:07.697475+03:00",
+      "last_status": "ok",
+      "last_error": null,
+      "last_delivery_error": null,
+      "last_delivery_unverified": null,
+      "last_failure": {
+        "at": "2026-12-05T20:04:22.199189+03:00",
+        "detail": "RuntimeError: Model output entered a repetition loop and the stream was cut mid-loop; discarding the degenerate response."
+      },
+      "failure_streak": 0,
+      "deliver": "local",
+      "origin": null,
+      "enabled_toolsets": null,
+      "workdir": null,
+      "fire_claim": null,
+      "canonical_completions": [
+        "4c4f1b017f804ee5910737da53f43ccd"
+      ],
+      "last_dispatch": {
+        "scheduled_at": "2026-12-08T15:00:00+03:00",
+        "dispatched_at": "2026-12-08T15:00:18.434451+03:00",
+        "lateness_seconds": 18.4,
+        "kind": "on_time"
+      },
+      "profile": "publisher",
+      "script": "run_publish_next.sh",
+      "no_agent": true
+    }
+  ],
+  "updated_at": "2026-12-08T15:02:07.724213+03:00"
+}
