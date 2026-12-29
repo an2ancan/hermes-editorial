@@ -3,6 +3,8 @@
 Reproducible multi-agent editorial pipeline built on [Hermes Agent](https://github.com/NousResearch/hermes-agent) (`v0.23.4`, commit `8fc0374447`).
 It automates source harvesting, freshness & duplicate filtering, fact-checking, bilingual (RU + EN) Telegram post authoring, redaction, scheduled publishing, and weekly **Trend Watch** PDF digests + Reddit drafts.
 
+![Hermes Editorial Architecture](assets/architecture-linkedin.png)
+
 ## Repository Layout
 
 - `profiles/` — 10 specialized Hermes agent profiles (`SOUL.md`, `config.yaml`, `profile.yaml`, `cron/jobs.json`, and profile-specific skills):

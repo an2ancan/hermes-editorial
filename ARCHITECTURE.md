@@ -9,32 +9,31 @@
 It consists of two automated editorial pipelines backed by a shared SQLite FTS5 knowledge base (`editorial.db`), a Kanban state machine (`kanban.db`), a local SearXNG metasearch instance, and sandboxed Docker execution:
 
 ```mermaid
-flowchart TD
-    subgraph INGEST["1. Background Ingestion (0 LLM Tokens)"]
-        RSS["RSS / Atom Feeds (40)"] -->|"15m, ETag / 304"| WATCHER["editorial_watcher.py (dedup + tiering)"]
-        SX["Local SearXNG (127.0.0.1:8888)"] -->|"60m, 12/batch (62 non-RSS)"| WATCHER
-        WATCHER --> INBOX[("candidate_inbox (editorial.db)")]
+flowchart LR
+    subgraph INGEST["1. Zero-Token Ingestion"]
+        RSS["RSS / Atom Feeds (40)"] -->|"15m · ETag/304"| WATCHER["editorial_watcher.py<br/>dedup + backpressure"]
+        SX["Local SearXNG (62 non-RSS)"] -->|"60m · Bing + domain filter"| WATCHER
+        WATCHER --> INBOX[("SQLite<br/>candidate_inbox")]
     end
 
-    subgraph NEWS["2. News Kanban Pipeline (board: editorial)"]
-        COL["collector (Score >= 7.0, <= 72h)"] --> SUM["info-summarizer (EN digest + image)"]
-        SUM --> FC["fact-checker (verify claims + dup check)"]
-        FC --> PW["post-writer (RU + EN HTML)"]
-        PW --> FR["final-redactor (QA + lint_post.py)"]
-        FR --> Q["queue (ready)"]
-        Q -->|"cron 10:00-22:00"| PUB["publisher (publish_next_approved.py)"]
-        PUB --> TG["Telegram (@ai_and_robots + @sa2r_eng) + Reddit Draft"]
+    subgraph NEWS["2. Maker-Checker News Pipeline (Kanban)"]
+        COL["collector<br/>(Free LLM · Score >= 7.0)"] --> SUM["info-summarizer<br/>(Cheap LLM · EN dossier)"]
+        SUM <-->|"verify claims & dups"| FC["fact-checker<br/>(Haiku)"]
+        FC --> PW["post-writer<br/>(Opus · no web access)"]
+        PW <-->|"QA >= 7.5 + lint_post"| FR["final-redactor<br/>(Sonnet)"]
+        FR --> Q["queue"]
+        Q -->|"hourly · 0 tokens*"| PUB["publisher<br/>(FTS5 + on-demand judge)"]
+        PUB --> TG["Telegram @sa2r_eng + @ai_and_robots<br/>+ Reddit Draft"]
     end
 
-    subgraph TRENDS["3. Weekly Trend Watch Pipeline (Sat 12:00)"]
-        TH["trend_harvester.py (21d TF-IDF clustering)"] --> TA["trend-analyst (report.json RU + EN)"]
-        TA -->|"validate + review"| TR["trend-reviewer (score >= 7.5)"]
-        TR -->|"retry <= 2"| TA
-        TR -->|"pass"| TPDF["trend_pdf.py (RU + EN PDFs)"]
-        TPDF --> TTG["Telegram sendDocument + Reddit Draft"]
+    subgraph TRENDS["3. Weekly Trend Watch (Sat 12:00)"]
+        TH["trend_harvester.py<br/>(21d arXiv+HF · TF-IDF)"] --> TA["trend-analyst<br/>(Sonnet · RU+EN JSON)"]
+        TA <-->|"QA >= 7.5 · retry <= 2"| TR["trend-reviewer<br/>(Sonnet)"]
+        TR --> TPDF["trend_pdf.py<br/>(RU + EN PDFs)"]
+        TPDF --> TTG["Telegram sendDocument<br/>+ Reddit Draft"]
     end
 
-    INBOX -->|"debounce / batch / backpressure"| COL
+    INBOX -->|"debounce / batch"| COL
 ```
 
 Auxiliary components:
