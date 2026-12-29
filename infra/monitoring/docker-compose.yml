@@ -34,8 +34,10 @@ services:
     network_mode: host
     mem_limit: 512m
     environment:
+      - SERVER_ADDR=127.0.0.1:8081
       - HTTP_HOST=127.0.0.1
       - HTTP_PORT=8081
+      - AUTH_TOKEN=${GRAFANA_RENDERER_TOKEN:-hermes-local-renderer-token}
       - ENABLE_METRICS=false
       - RENDERING_ARGS=--no-sandbox,--disable-gpu,--disable-dev-shm-usage
 
@@ -57,6 +59,7 @@ services:
       - GF_USERS_ALLOW_SIGN_UP=false
       - GF_RENDERING_SERVER_URL=http://127.0.0.1:8081/render
       - GF_RENDERING_CALLBACK_URL=http://127.0.0.1:3000/
+      - GF_RENDERING_RENDERER_TOKEN=${GRAFANA_RENDERER_TOKEN:-hermes-local-renderer-token}
     volumes:
       - "./grafana/provisioning:/etc/grafana/provisioning:ro"
       - "./grafana/dashboards:/var/lib/grafana/dashboards:ro"
